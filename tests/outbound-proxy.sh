@@ -33,13 +33,13 @@ grep -q 'outbound proxy saved' "$TMP/menu.log"
 jq -e '.outbound_proxy == {protocol:"socks",address:"proxy.example.com",port:1080,
     domains:["example.com"],user:"alice",pass:"dummy-pass"}' "$KOKORO_SECRETS" >/dev/null
 
-manage_proxy edit '' '' '' video.example.com '' ''
+manage_proxy edit '' '' '' 'video.example.com, GeoSite:Google,geosite:google,GEOIP:RU' '' ''
 grep -q 'outbound proxy saved' "$TMP/menu.log"
 if grep -q 'dummy-pass' "$TMP/menu.log"; then
     echo 'saved password displayed during edit' >&2
     exit 1
 fi
-jq -e '.outbound_proxy | .domains == ["video.example.com"] and .pass == "dummy-pass"
+jq -e '.outbound_proxy | .domains == ["geoip:ru","geosite:google","video.example.com"] and .pass == "dummy-pass"
     and .protocol == "socks" and .address == "proxy.example.com" and .port == 1080 and .user == "alice"' \
     "$KOKORO_SECRETS" >/dev/null
 [[ "$(stat -c %a "$KOKORO_SECRETS")" == 600 ]]
@@ -52,6 +52,14 @@ if manage_proxy edit http '' 0; then
     exit 1
 fi
 cmp "$KOKORO_SECRETS" "$TMP/secrets.edited"
+
+for invalid in 'geoip:' 'geosite:google@' 'geoip:ru,typo:google'; do
+    if manage_proxy edit '' '' '' "$invalid" '' ''; then
+        echo "invalid destination accepted: $invalid" >&2
+        exit 1
+    fi
+    cmp "$KOKORO_SECRETS" "$TMP/secrets.edited"
+done
 
 manage_proxy remove
 grep -q 'outbound proxy saved' "$TMP/menu.log"

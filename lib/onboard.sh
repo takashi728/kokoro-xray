@@ -191,7 +191,7 @@ kokoro_onboard_outbound_proxy() {
     port="${port:-$old_port}"
     [[ "$port" =~ ^[0-9]{1,5}$ ]] && (( 10#$port >= 1 && 10#$port <= 65535 )) ||
         kokoro_die "proxy port must be 1-65535"
-    read -r -p "Destination domains (comma-separated, includes subdomains)${old_domains:+ [$old_domains]}: " domains || return 1
+    read -r -p "Destinations (comma-separated, e.g. example.com,geosite:google,geoip:us)${old_domains:+ [$old_domains]}: " domains || return 1
     domains="${domains:-$old_domains}"
     read -r -p "Proxy username${old_user:+ [$old_user]}: " user || return 1
     user="${user:-$old_user}"
@@ -204,12 +204,15 @@ kokoro_onboard_outbound_proxy() {
             split("\u0000") as [$address, $domains, $user, $pass]
             | ($domains | split(",") | map(gsub("^\\s+|\\s+$"; "") | ascii_downcase) | unique) as $domains_list
             | select(($address | test("^([a-zA-Z0-9][a-zA-Z0-9.-]*|[a-fA-F0-9:]*:[a-fA-F0-9:.]*:[a-fA-F0-9:.]*)$"))
-                and ($domains_list | length > 0 and all(test("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")))
+                and ($domains_list | length > 0 and all(
+                    test("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
+                    or test("^geosite:[a-z0-9][a-z0-9_!.\\-]*(@[a-z0-9][a-z0-9_\\-]*)*$")
+                    or test("^geoip:!?[a-z0-9][a-z0-9_.\\-]*$")))
                 and ($user | length > 0 and (contains(":") | not))
                 and ($pass | length > 0)
                 and ($protocol != "socks" or (($user | utf8bytelength) <= 255 and ($pass | utf8bytelength) <= 255)))
             | {protocol: $protocol, address: $address, port: $port, domains: $domains_list, user: $user, pass: $pass}
-        ')" || kokoro_die "invalid proxy address, destination domains, or credentials"
+        ')" || kokoro_die "invalid proxy address, destination selector, or credentials"
 
     kokoro_save_outbound_proxy "$proxy"
 }

@@ -291,8 +291,12 @@ owns UDP `443`. Hysteria Realm/NAT-to-NAT mode is intentionally not configured.
 ## Custom Outbound Proxy
 
 Interactive edge and exit setup offer an optional SOCKS5 or HTTP CONNECT
-proxy. Enter its host, port, username, password, and comma-separated
-destination domains. Each domain also matches its subdomains.
+proxy. Enter its host, port, username, password, and a comma-separated list
+such as `example.com,geosite:google,geoip:us`. A hostname matches itself
+and its subdomains. `geosite:` selects a domain list and `geoip:` selects
+an IP range list from the node's installed geodata. Either kind of match
+is sufficient. With a `geoip:` entry, Xray can resolve a hostname when it
+reaches an IP rule.
 
 On an existing node, choose **12) Configure outbound proxy** or run
 `sudo kokoro-xray outbound-proxy`. Press Enter on any field to keep its saved

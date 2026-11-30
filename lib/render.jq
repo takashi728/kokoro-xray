@@ -158,13 +158,18 @@ def custom_proxy_outbounds:
   end;
 
 def custom_proxy_rules:
-  if outbound_proxy == null then []
-  else (outbound_proxy.domains | map("domain:" + .)) as $domains
-    | [
-      {type: "field", domain: $domains, network: "tcp", outboundTag: "CUSTOM_PROXY"},
-      {type: "field", domain: $domains, network: "udp", outboundTag: "BLOCK"}
-    ]
-  end;
+  (outbound_proxy.domains // []) as $selectors |
+  [$selectors[] | select(startswith("geoip:") | not)
+    | if startswith("geosite:") then . else "domain:" + . end] as $domains |
+  [$selectors[] | select(startswith("geoip:"))] as $ips |
+  [ (if $domains != [] then {domain: $domains} else empty end),
+    (if $ips != [] then {ip: $ips} else empty end)
+    | . + {type: "field", network: "tcp", outboundTag: "CUSTOM_PROXY"},
+      . + {type: "field", network: "udp", outboundTag: "BLOCK"} ];
+
+# The fallback network rule would match a hostname before IPIfNonMatch resolves it.
+def proxy_domain_strategy:
+  if any(outbound_proxy.domains[]?; startswith("geoip:")) then "IPOnDemand" else "IPIfNonMatch" end;
 
 def exit_tor_outbound: if cfg.tor.enabled then
   [{ tag: "TOR", protocol: "socks", settings: { servers: [{ address: "127.0.0.1", port: cfg.tor.socks_port }] } }]
@@ -230,14 +235,14 @@ def exit_tor_rules: if cfg.tor.enabled then
 else [] end;
 
 def edge_single_routing: {
-  domainStrategy: "IPIfNonMatch",
+  domainStrategy: proxy_domain_strategy,
   rules: (custom_proxy_rules + google_direct_rules + single_node_block_rules + [
     { type: "field", network: "tcp,udp", outboundTag: "DIRECT" }
   ])
 };
 
 def edge_multinode_routing: {
-  domainStrategy: "IPIfNonMatch",
+  domainStrategy: proxy_domain_strategy,
   rules: (custom_proxy_rules + [
     { type: "field", network: "tcp,udp", outboundTag: "WG_TO_EXIT" }
   ])
@@ -280,7 +285,7 @@ def exit_config: log_block + {
   } end)],
   outbounds: (base_outbounds + exit_tor_outbound + custom_proxy_outbounds),
   routing: {
-    domainStrategy: "IPIfNonMatch",
+    domainStrategy: proxy_domain_strategy,
     rules: (exit_tor_rules + custom_proxy_rules + [
       { type: "field", ip: ["geoip:private"], outboundTag: "BLOCK" },
       { type: "field", network: "tcp,udp", outboundTag: "DIRECT" }
