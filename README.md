@@ -29,11 +29,11 @@ The scripts keep state in JSON, render configs with `jq`, validate before reload
 ## Install
 
 The reviewed installer commit is
-`4fb7bdc1b4dd354bd52eea498a5eab3bb7d631bc`. Download the bootstrap from that
+`43dcfd319d94a6e71bfb66d55eb1a72d9d08cb98`. Download the bootstrap from that
 immutable revision and pass the same SHA to it:
 
 ```bash
-commit=4fb7bdc1b4dd354bd52eea498a5eab3bb7d631bc
+commit=43dcfd319d94a6e71bfb66d55eb1a72d9d08cb98
 curl -fsSL "https://raw.githubusercontent.com/takashi728/kokoro-xray/${commit}/install.sh" \
     -o /tmp/kokoro-install.sh
 sudo env KOKORO_REPO_COMMIT="$commit" bash /tmp/kokoro-install.sh
@@ -53,6 +53,12 @@ Set up an exit:
 ```bash
 sudo kokoro-xray exit
 ```
+
+During interactive edge or exit setup, enable the optional outbound proxy and
+enter `preset:ecommerce`, `preset:ai`, or both at the destinations prompt.
+On an existing node, update first, then run `sudo kokoro-xray outbound-proxy`
+and `sudo kokoro-xray apply`. See [Custom Outbound Proxy](#custom-outbound-proxy)
+for preset contents and client export instructions.
 
 ## Update
 

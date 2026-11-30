@@ -28,11 +28,11 @@ Xray のエッジ/エグジット構築用の小さなシェルマネージャ�
 ## インストール
 
 レビュー済みのインストーラーコミットは
-`4fb7bdc1b4dd354bd52eea498a5eab3bb7d631bc` にゃ。この不変リビジョンから
+`43dcfd319d94a6e71bfb66d55eb1a72d9d08cb98` にゃ。この不変リビジョンから
 ブートストラップを取得し、同じ SHA をブートストラップに渡すにゃ:
 
 ```bash
-commit=4fb7bdc1b4dd354bd52eea498a5eab3bb7d631bc
+commit=43dcfd319d94a6e71bfb66d55eb1a72d9d08cb98
 curl -fsSL "https://raw.githubusercontent.com/takashi728/kokoro-xray/${commit}/install.sh" \
     -o /tmp/kokoro-install.sh
 sudo env KOKORO_REPO_COMMIT="$commit" bash /tmp/kokoro-install.sh
@@ -53,6 +53,12 @@ sudo kokoro-xray edge
 ```bash
 sudo kokoro-xray exit
 ```
+
+エッジまたはエグジットの対話セットアップで送信プロキシを有効にしたら、
+宛先の入力欄で `preset:ecommerce`（越境 EC）か `preset:ai`（AI サービス）を選べるにゃ。
+両方使う場合は `preset:ecommerce,preset:ai` と入力してね。既存ノードでは更新後に
+`sudo kokoro-xray outbound-proxy` で設定し、`sudo kokoro-xray apply` で反映するにゃ。
+対象サービスとクライアント設定の詳細は[英語版の説明](README.md#custom-outbound-proxy)を見てね。
 
 ## 更新
 
