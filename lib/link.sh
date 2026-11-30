@@ -185,6 +185,8 @@ kokoro_link_vless_json() {
     local public_key="$5" short_id="$6" path="$7" uuid="$8" encryption="$9"
 
     jq -n \
+        --slurpfile presets "${KOKORO_ROOT}/data/outbound-proxy-presets.json" \
+        --argjson proxy_domains "$(kokoro_sec '.outbound_proxy.domains // []')" \
         --arg address "$address" \
         --arg tag "$tag" \
         --arg security "$security" \
@@ -309,6 +311,10 @@ kokoro_link_vless_json() {
               domain: ["geosite:private"],
               outboundTag: "BLOCK"
             },
+            (
+              [$presets[0][][] | select(. as $domain | $proxy_domains | index($domain))] | unique |
+              if length > 0 then {type: "field", domain: ., outboundTag: $tag} else empty end
+            ),
             {
               type: "field",
               domain: [

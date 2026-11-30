@@ -1,0 +1,4 @@
+{
+  "preset:ecommerce": ["geosite:tiktok", "geosite:youtube", "geosite:instagram", "geosite:shopify"],
+  "preset:ai": ["geosite:openai", "geosite:anthropic", "geosite:deepseek", "geosite:google-gemini", "geosite:perplexity"]
+}

@@ -191,7 +191,9 @@ kokoro_onboard_outbound_proxy() {
     port="${port:-$old_port}"
     [[ "$port" =~ ^[0-9]{1,5}$ ]] && (( 10#$port >= 1 && 10#$port <= 65535 )) ||
         kokoro_die "proxy port must be 1-65535"
-    read -r -p "Destinations (comma-separated, e.g. example.com,geosite:google,geoip:us)${old_domains:+ [$old_domains]}: " domains || return 1
+    printf '%s\n' '  preset:ecommerce  TikTok Shop, YouTube, Instagram, Shopify' \
+        '  preset:ai         OpenAI/ChatGPT, Claude, DeepSeek, Gemini, Perplexity' >&2
+    read -r -p "Destinations (comma-separated presets, hostnames, geosite: or geoip: entries)${old_domains:+ [$old_domains]}: " domains || return 1
     domains="${domains:-$old_domains}"
     read -r -p "Proxy username${old_user:+ [$old_user]}: " user || return 1
     user="${user:-$old_user}"
@@ -200,9 +202,11 @@ kokoro_onboard_outbound_proxy() {
     [[ -n "$pass" || -z "$old_protocol" ]] || pass="$(kokoro_sec '.outbound_proxy.pass // ""')"
 
     proxy="$(printf '%s\0' "$address" "$domains" "$user" "$pass" |
-        jq -Rse --arg protocol "$protocol" --argjson port "$((10#$port))" '
+        jq -Rse --slurpfile presets "${KOKORO_ROOT}/data/outbound-proxy-presets.json" \
+            --arg protocol "$protocol" --argjson port "$((10#$port))" '
             split("\u0000") as [$address, $domains, $user, $pass]
-            | ($domains | split(",") | map(gsub("^\\s+|\\s+$"; "") | ascii_downcase) | unique) as $domains_list
+            | ($domains | split(",") | map(gsub("^\\s+|\\s+$"; "") | ascii_downcase
+                | if $presets[0][.] then $presets[0][.][] else . end) | unique) as $domains_list
             | select(($address | test("^([a-zA-Z0-9][a-zA-Z0-9.-]*|[a-fA-F0-9:]*:[a-fA-F0-9:.]*:[a-fA-F0-9:.]*)$"))
                 and ($domains_list | length > 0 and all(
                     test("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")

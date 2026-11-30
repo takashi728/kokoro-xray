@@ -298,6 +298,19 @@ an IP range list from the node's installed geodata. Either kind of match
 is sufficient. With a `geoip:` entry, Xray can resolve a hostname when it
 reaches an IP rule.
 
+For cross-border e-commerce, enter `preset:ecommerce` to include TikTok
+(including TikTok Shop), YouTube, Instagram, and Shopify. For AI services,
+enter `preset:ai` to include OpenAI (including ChatGPT), Anthropic (including
+Claude), DeepSeek, Google Gemini, and Perplexity. You can combine both presets
+and your own entries, for example `preset:ecommerce,preset:ai,example.com`.
+The menu expands presets into editable `geosite:` entries and removes duplicates.
+
+After enabling a preset on the edge, re-export your VLESS client JSON so its
+domain rules send the selected services through the tunnel ahead of the CN
+block. If the proxy is configured only on a paired exit, the edge has no copy
+of its selections. For DeepSeek in that setup, add `geosite:deepseek` to the
+client's tunnel rules ahead of its CN block.
+
 On an existing node, choose **12) Configure outbound proxy** or run
 `sudo kokoro-xray outbound-proxy`. Press Enter on any field to keep its saved
 value when editing. The password stays hidden. Run `sudo kokoro-xray apply`

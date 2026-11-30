@@ -53,7 +53,7 @@ if manage_proxy edit http '' 0; then
 fi
 cmp "$KOKORO_SECRETS" "$TMP/secrets.edited"
 
-for invalid in 'geoip:' 'geosite:google@' 'geoip:ru,typo:google'; do
+for invalid in 'geoip:' 'geosite:google@' 'geoip:ru,typo:google' 'preset:unknown,preset:ai'; do
     if manage_proxy edit '' '' '' "$invalid" '' ''; then
         echo "invalid destination accepted: $invalid" >&2
         exit 1
@@ -61,9 +61,39 @@ for invalid in 'geoip:' 'geosite:google@' 'geoip:ru,typo:google'; do
     cmp "$KOKORO_SECRETS" "$TMP/secrets.edited"
 done
 
+source "$ROOT/lib/link.sh"
+for preset in ecommerce ai; do
+    manage_proxy edit '' '' '' "preset:$preset" '' ''
+    jq -e --arg preset "preset:$preset" --slurpfile catalog "$ROOT/data/outbound-proxy-presets.json" \
+        '.outbound_proxy.domains == ($catalog[0][$preset] | sort)' "$KOKORO_SECRETS" >/dev/null
+done
+manage_proxy edit http '' '' 'PRESET:AI, preset:ecommerce,geosite:youtube,geoip:us,example.org' '' ''
+kokoro_state_refresh_sec
+jq -n -f "$ROOT/lib/render.jq" --slurpfile cfg "$KOKORO_CONFIG" --slurpfile sec "$KOKORO_SECRETS" >"$TMP/server.json"
+jq -e '
+    .routing.rules[0:2] as [$tcp, $udp] |
+    ($tcp.domain | sort) == ["domain:example.org","geosite:anthropic","geosite:deepseek","geosite:google-gemini",
+        "geosite:instagram","geosite:openai","geosite:perplexity","geosite:shopify","geosite:tiktok","geosite:youtube"]
+    and $tcp.network == "tcp" and $tcp.outboundTag == "CUSTOM_PROXY"
+    and $udp.domain == $tcp.domain and $udp.network == "udp" and $udp.outboundTag == "BLOCK"
+    and .routing.rules[2].ip == ["geoip:us"]
+' "$TMP/server.json" >/dev/null
+kokoro_link_tls_json >"$TMP/client.json"
+jq -e '
+    [.routing.rules[] | .domain // []] as $domains |
+    ($domains | map(index("geosite:deepseek") != null) | index(true)) as $i |
+    $i != null and .routing.rules[$i].outboundTag == "kokoro-tls"
+    and $i > ($domains | index(["geosite:private"]))
+    and $i < ($domains | map(index("geosite:cn") != null) | index(true))
+    and ($domains[$i] | index("geosite:tiktok") != null and index("domain:example.org") == null)
+    and (tostring | contains("dummy-pass") | not)
+' "$TMP/client.json" >/dev/null
+
 manage_proxy remove
 grep -q 'outbound proxy saved' "$TMP/menu.log"
 jq -e '.outbound_proxy == null' "$KOKORO_SECRETS" >/dev/null
+kokoro_state_refresh_sec
+kokoro_link_tls_json | jq -e 'all(.routing.rules[].domain[]?; . != "geosite:deepseek")' >/dev/null
 cmp "$KOKORO_CONFIG" "$TMP/config.before"
 diff -u <(jq 'del(.outbound_proxy)' "$TMP/secrets.before") \
     <(jq 'del(.outbound_proxy)' "$KOKORO_SECRETS")
