@@ -71,6 +71,7 @@ test_caddy() (
     kokoro_validate_service_paths() { :; }
     kokoro_cfg() { echo "$target"; }
     kokoro_caddy_version() { echo v1; }
+    kokoro_caddy_needs_l4() { return 1; }
     kokoro_small_vps() { [[ "$mode" == download ]]; }
     kokoro_caddy_download() { return 1; }
     kokoro_caddy_build() { echo binary >"$2"; [[ "$mode" != build ]]; }

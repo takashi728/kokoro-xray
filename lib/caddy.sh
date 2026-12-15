@@ -42,7 +42,7 @@ kokoro_caddy_installed_matches() {
 }
 
 kokoro_run_with_timer() {
-    local label="$1" interval="${KOKORO_BUILD_TIMER_INTERVAL:-30}" pid elapsed status
+    local label="$1" interval="${KOKORO_BUILD_TIMER_INTERVAL:-30}" pid elapsed
     shift
 
     "$@" &
@@ -57,11 +57,7 @@ kokoro_run_with_timer() {
         fi
     done
 
-    if wait "$pid"; then
-        return 0
-    fi
-    status=$?
-    return "$status"
+    wait "$pid"
 }
 
 # Phase 2: seam for external build commands. Tests set KOKORO_RUNNER to a fake.
@@ -227,6 +223,14 @@ kokoro_caddy_l4_sha256() { # caddy-version-l4-version arch
     esac
 }
 
+kokoro_caddy_has_prebuilt() {
+    if kokoro_caddy_needs_l4; then
+        kokoro_caddy_l4_sha256 "$1-${KOKORO_CADDY_L4_VERSION}" "$(kokoro_go_arch)" >/dev/null
+    else
+        [[ "$1" == v2.11.9 ]]
+    fi
+}
+
 kokoro_caddy_download() { # version staged-binary
     local version="$1" staged="$2" arch filename digest url archive release
     arch="$(kokoro_go_arch)" || return 1
@@ -273,7 +277,7 @@ kokoro_caddy_install() (
     staged="$(mktemp "${dest}.new.XXXXXX")" || return 1
     printf -v cleanup 'rm -f -- %q' "$staged"
     trap "$cleanup" EXIT
-    if kokoro_small_vps; then
+    if kokoro_small_vps || kokoro_caddy_has_prebuilt "$caddy_version"; then
         kokoro_log "downloading prebuilt Caddy ${caddy_version}"
         if ! kokoro_caddy_download "$caddy_version" "$staged"; then
             kokoro_die "verified prebuilt Caddy unavailable; install a matching binary from a trusted source and retry"
