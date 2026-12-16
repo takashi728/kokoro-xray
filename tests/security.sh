@@ -168,6 +168,7 @@ done
 
 cp "$TMP/valid-cfg" "$state/config.json"
 source_common kokoro_xray_unit_content >"$units/xray.service"
+grep -Fxq 'LimitNOFILE=1048576' "$units/xray.service"
 HOME="$TMP" bash -c 'source "$1/lib/caddy.sh"; kokoro_caddy_unit_content' _ "$ROOT" >"$units/caddy.service"
 for service in xray caddy; do
     unit="$units/$service.service"
@@ -179,6 +180,10 @@ for service in xray caddy; do
     source_common kokoro_verify_systemd_unit "$unit"
 done
 grep -Fxq 'StandardInput=file:/etc/caddy/Caddyfile' "$units/caddy.service"
+
+HOME="$TMP" bash -c 'source "$1/lib/network-tune.sh"; kokoro_network_tune_unit_content' _ "$ROOT" >"$units/kokoro-network-tune.service"
+sed -i -E 's@/usr/local/libexec/kokoro-network-tune@/usr/bin/true@g' "$units/kokoro-network-tune.service"
+source_common kokoro_verify_systemd_unit "$units/kokoro-network-tune.service"
 
 (
     source "$ROOT/lib/xray-input.sh"

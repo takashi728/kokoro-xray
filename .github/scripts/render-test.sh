@@ -57,6 +57,9 @@ grep -q 'layer4' "${OUT}/Caddyfile"
 grep -q 'listener_wrappers' "${OUT}/Caddyfile"
 grep -q 'proxy tcp/127.0.0.1:8443' "${OUT}/Caddyfile"
 grep -q 'header_up Kokoro-Trusted-XFF 1' "${OUT}/Caddyfile"
+grep -q 'flush_interval -1' "${OUT}/Caddyfile"
+grep -q 'read_buffer 65536' "${OUT}/Caddyfile"
+grep -q 'write_buffer 65536' "${OUT}/Caddyfile"
 jq -e '.inbounds[] | select(.tag=="TLS_XHTTP_IN") | .streamSettings.sockopt.trustedXForwardedFor == ["Kokoro-Trusted-XFF"]' "${OUT}/edge-xray.json" >/dev/null
 
 echo "== exit xray =="

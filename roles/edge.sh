@@ -77,8 +77,8 @@ kokoro_edge_install() {
         fi
     fi
 
+    kokoro_network_tune --no-restart || true
     kokoro_apply
-    kokoro_network_tune || true
     if [[ "$(kokoro_cfg '.multinode.enabled')" == "true" ]]; then
         kokoro_log "edge pubkey (paste on exit): $(kokoro_sec '.multinode.edge_wg_pubkey')"
     fi

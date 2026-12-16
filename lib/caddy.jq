@@ -76,9 +76,12 @@ def tls_site: if tls_enabled and (same_domain | not) and (raw_tls | not) then
 "\(cdn) {
     handle \(path)* {
         reverse_proxy 127.0.0.1:8444 {
+            flush_interval -1
             header_up Kokoro-Trusted-XFF 1
             transport http {
                 versions h2c
+                read_buffer 65536
+                write_buffer 65536
             }
         }
     }
@@ -93,9 +96,12 @@ def same_domain_site: if same_domain and (raw_tls | not) then
 "\(cdn) {
     handle \(path)* {
         reverse_proxy 127.0.0.1:8444 {
+            flush_interval -1
             header_up Kokoro-Trusted-XFF 1
             transport http {
                 versions h2c
+                read_buffer 65536
+                write_buffer 65536
             }
         }
     }

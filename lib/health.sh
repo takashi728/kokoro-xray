@@ -59,7 +59,7 @@ kokoro_health() {
         # shellcheck source=lib/network-tune.sh
         source "${KOKORO_ROOT}/lib/network-tune.sh"
         kokoro_network_tune_check >/dev/null 2>&1 \
-            && echo "network:  TFO+BBR ok" \
+            && echo "network:  TFO+BBR+throughput ok" \
             || echo "network:  tuning suboptimal (run: kokoro-xray tune)"
     fi
 

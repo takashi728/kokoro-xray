@@ -15,8 +15,11 @@
     handle @cdn {
         tls
         reverse_proxy 127.0.0.1:8444 {
+            flush_interval -1
             transport http {
                 versions h2c
+                read_buffer 65536
+                write_buffer 65536
             }
         }
     }
@@ -25,8 +28,11 @@
 {{CDN_DOMAIN}} {
     handle {{XHTTP_PATH}}* {
         reverse_proxy 127.0.0.1:8444 {
+            flush_interval -1
             transport http {
                 versions h2c
+                read_buffer 65536
+                write_buffer 65536
             }
         }
     }

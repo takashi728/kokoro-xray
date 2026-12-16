@@ -252,7 +252,7 @@ settings. Set `KOKORO_PUBLIC_ADDRESS` to override public-address detection.
 | `geodata` | Update geo data files |
 | `firewall status` | Show UFW state |
 | `firewall apply` | Re-apply configured UFW rules |
-| `tune` | Apply optional network tuning |
+| `tune [--fast-dns] [--check]` | Apply or verify high-BDP buffer, NIC, and optional `1.1.1.1` DNS tuning |
 | `reality scan` | Probe REALITY targets |
 | `vless-encryption on\|off\|status` | Manage VLESS payload encryption |
 | `tor on\|off` | Optional exit-node Tor routing |

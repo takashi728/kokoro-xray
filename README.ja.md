@@ -138,7 +138,7 @@ TLS モードでは、クライアントアプリが URL サブスクリプシ�
 | `geodata` | ジオデータファイルを更新 |
 | `firewall status` | UFW の状態を表示 |
 | `firewall apply` | 設定済みの UFW ルールを再適用 |
-| `tune` | 任意のネットワークチューニングを適用 |
+| `tune [--fast-dns] [--check]` | 高 BDP バッファ・NIC・任意の `1.1.1.1` DNS チューニングを適用または確認 |
 | `reality scan` | REALITY ターゲットをプロブ |
 | `vless-encryption on\|off\|status` | VLESS ペイロード暗号化の管理 |
 | `tor on\|off` | エグジットノードの Tor ルーティング (任意) |

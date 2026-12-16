@@ -53,13 +53,13 @@ kokoro_exit_install() {
         fi
     fi
 
+    kokoro_network_tune --no-restart || true
     if [[ -z "$(kokoro_cfg '.multinode.peer_edge_pubkey')" || "$(kokoro_cfg '.multinode.peer_edge_pubkey')" == "null" ]]; then
         kokoro_warn "exit configured but not applied — missing edge WG public key"
         kokoro_warn "install edge, run kokoro-xray pair, then run kokoro-xray apply on exit"
     else
         kokoro_apply
     fi
-    kokoro_network_tune || true
     kokoro_log "exit pubkey (paste on edge): $(kokoro_sec '.multinode.exit_wg_pubkey')"
     kokoro_log "open UDP $(kokoro_cfg '.multinode.exit_port') on firewall"
 }

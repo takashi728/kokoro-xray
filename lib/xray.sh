@@ -73,7 +73,7 @@ NoNewPrivileges=true
 ExecStartPre=+/usr/local/libexec/kokoro-xray-input --stage
 ExecStart=${bin} run -config /run/kokoro-xray-input/config.json
 Restart=on-failure
-LimitNOFILE=65535
+LimitNOFILE=1048576
 
 [Install]
 WantedBy=multi-user.target
