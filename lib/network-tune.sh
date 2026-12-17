@@ -102,7 +102,7 @@ somaxconn=4096
 tcp_max_syn_backlog=4096
 tcp_max_tw_buckets=65536
 EOF
-    elif (( ram_mib < 4096 )); then
+    elif (( ram_mib < 3584 )); then
         cat <<'EOF'
 rmem_max=16777216
 wmem_max=16777216
@@ -118,7 +118,7 @@ somaxconn=8192
 tcp_max_syn_backlog=8192
 tcp_max_tw_buckets=131072
 EOF
-    else
+    elif (( ram_mib < 7168 )); then
         cat <<'EOF'
 rmem_max=33554432
 wmem_max=33554432
@@ -133,6 +133,22 @@ netdev_max_backlog=16384
 somaxconn=8192
 tcp_max_syn_backlog=8192
 tcp_max_tw_buckets=131072
+EOF
+    else
+        cat <<'EOF'
+rmem_max=67108864
+wmem_max=67108864
+rmem_default=1048576
+wmem_default=1048576
+optmem_max=524288
+tcp_rmem=4096 524288 67108864
+tcp_wmem=4096 524288 67108864
+tcp_mem=262144 524288 1048576
+udp_mem=262144 524288 1048576
+netdev_max_backlog=32768
+somaxconn=16384
+tcp_max_syn_backlog=16384
+tcp_max_tw_buckets=262144
 EOF
     fi
 }
@@ -261,6 +277,11 @@ net.ipv6.tcp_fastopen = $(kokoro_network_tfo_want)
 net.core.default_qdisc = $(kokoro_network_qdisc_want)
 net.ipv4.tcp_congestion_control = ${cc}
 net.ipv4.tcp_slow_start_after_idle = 0
+net.ipv4.tcp_window_scaling = 1
+net.ipv4.tcp_sack = 1
+net.ipv4.tcp_timestamps = 1
+-net.ipv4.tcp_ecn = 2
+-net.ipv4.tcp_notsent_lowat = 131072
 
 # Socket & TCP/UDP buffers
 net.core.rmem_max = ${rmem_max}
@@ -274,8 +295,8 @@ EOF
         [[ -n "$tcp_mem" ]] && printf 'net.ipv4.tcp_mem = %s\n' "$tcp_mem"
         [[ -n "$udp_mem" ]] && printf 'net.ipv4.udp_mem = %s\n' "$udp_mem"
         cat <<EOF
-net.ipv4.udp_rmem_min = 16384
-net.ipv4.udp_wmem_min = 16384
+net.ipv4.udp_rmem_min = 65536
+net.ipv4.udp_wmem_min = 65536
 
 # NIC & socket backlogs + SoftIRQ budget
 net.core.netdev_max_backlog = ${netdev_max_backlog}
@@ -536,7 +557,7 @@ kokoro-xray tune — high-BDP proxy network, NIC, and DNS tuning
 
 Checks and applies (persisted in /etc/sysctl.d/ and kokoro-network-tune.service):
   - TCP Fast Open (3), BBR/BBR2 + fq qdisc (limit 20000, flow_limit 1024)
-  - RAM-tiered socket/TCP/UDP buffers, MTU probing, and softirq/listen backlogs
+  - RAM-tiered socket/TCP/UDP buffers (up to 64 MiB), tcp_notsent_lowat, MTU probing, and softirq/listen backlogs
   - Single-queue NIC RPS/RFS distribution and txqueuelen=4096
   - Optional: --fast-dns configures systemd-resolved to use 1.1.1.1
 

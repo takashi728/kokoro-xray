@@ -23,10 +23,11 @@ test_cpu_mask() {
 }
 
 test_buffer_profile() {
-    local low mid high
+    local low mid high ultra
     low="$(kokoro_network_buffer_profile 1024)"
     mid="$(kokoro_network_buffer_profile 2048)"
-    high="$(kokoro_network_buffer_profile 6144)"
+    high="$(kokoro_network_buffer_profile 3900)"
+    ultra="$(kokoro_network_buffer_profile 8192)"
 
     grep -Fxq 'rmem_max=8388608' <<<"$low"
     grep -Fxq 'tcp_wmem=4096 131072 8388608' <<<"$low"
@@ -39,6 +40,11 @@ test_buffer_profile() {
     grep -Fxq 'tcp_wmem=4096 262144 33554432' <<<"$high"
     grep -Fxq 'tcp_mem=131072 262144 524288' <<<"$high"
     grep -Fxq 'udp_mem=131072 262144 524288' <<<"$high"
+
+    grep -Fxq 'rmem_max=67108864' <<<"$ultra"
+    grep -Fxq 'tcp_wmem=4096 524288 67108864' <<<"$ultra"
+    grep -Fxq 'tcp_mem=262144 524288 1048576' <<<"$ultra"
+    grep -Fxq 'udp_mem=262144 524288 1048576' <<<"$ultra"
     echo "buffer_profile OK"
 }
 
@@ -53,14 +59,25 @@ test_sysctl_write() {
     grep -Fxq 'net.ipv4.tcp_congestion_control = bbr' "${KOKORO_SYSCTL_NET}"
     grep -Fxq 'net.core.default_qdisc = fq' "${KOKORO_SYSCTL_NET}"
     grep -Fxq 'net.ipv4.tcp_slow_start_after_idle = 0' "${KOKORO_SYSCTL_NET}"
+    grep -Fxq 'net.ipv4.tcp_window_scaling = 1' "${KOKORO_SYSCTL_NET}"
+    grep -Fxq 'net.ipv4.tcp_sack = 1' "${KOKORO_SYSCTL_NET}"
+    grep -Fxq 'net.ipv4.tcp_timestamps = 1' "${KOKORO_SYSCTL_NET}"
+    grep -Fxq -- '-net.ipv4.tcp_ecn = 2' "${KOKORO_SYSCTL_NET}"
+    grep -Fxq -- '-net.ipv4.tcp_notsent_lowat = 131072' "${KOKORO_SYSCTL_NET}"
     grep -Fxq 'net.core.rmem_max = 33554432' "${KOKORO_SYSCTL_NET}"
     grep -Fxq 'net.core.wmem_max = 33554432' "${KOKORO_SYSCTL_NET}"
     grep -Fxq 'net.ipv4.tcp_wmem = 4096 262144 33554432' "${KOKORO_SYSCTL_NET}"
     grep -Fxq 'net.ipv4.tcp_mem = 131072 262144 524288' "${KOKORO_SYSCTL_NET}"
+    grep -Fxq 'net.ipv4.udp_rmem_min = 65536' "${KOKORO_SYSCTL_NET}"
+    grep -Fxq 'net.ipv4.udp_wmem_min = 65536' "${KOKORO_SYSCTL_NET}"
     grep -Fxq 'net.ipv4.tcp_mtu_probing = 1' "${KOKORO_SYSCTL_NET}"
     grep -Fxq -- '-net.core.rps_sock_flow_entries = 32768' "${KOKORO_SYSCTL_NET}"
     grep -Fxq -- '-net.netfilter.nf_conntrack_tcp_timeout_established = 7200' "${KOKORO_SYSCTL_NET}"
     grep -Fxq 'tcp_bbr' "${KOKORO_MOD_BBR}"
+
+    kokoro_network_tune_write "bbr" 8192
+    grep -Fxq 'net.core.rmem_max = 67108864' "${KOKORO_SYSCTL_NET}"
+    grep -Fxq 'net.ipv4.tcp_wmem = 4096 524288 67108864' "${KOKORO_SYSCTL_NET}"
 
     kokoro_network_tune_write "bbr" 1024
     grep -Fxq 'net.core.rmem_max = 8388608' "${KOKORO_SYSCTL_NET}"

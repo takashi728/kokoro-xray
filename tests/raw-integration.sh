@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Optional live test: Caddy+caddy-l4 and the PrivateBin test container must exist.
+# Optional live test: Caddy and the PrivateBin test container must exist.
 set -euo pipefail
 
 ROOT="$(cd -P -- "$(dirname -- "$0")/.." && pwd -P)"
-: "${CADDY_BIN:?set CADDY_BIN to Caddy with caddy-l4}"
+: "${CADDY_BIN:?set CADDY_BIN to Caddy binary}"
 XRAY_BIN="${XRAY_BIN:-/usr/bin/xray}"
 NODE_BIN="${NODE_BIN:-$(command -v node || true)}"
 TMP="$(mktemp -d)"
@@ -41,7 +41,8 @@ jq --arg dec "$decryption" --arg enc "$encryption" '
 mv "$TMP/secrets.json" "$HOME/.kokoro-xray/secrets.json"
 jq -n -f "$ROOT/lib/render.jq" --slurpfile cfg "$HOME/.kokoro-xray/config.json" \
     --slurpfile sec "$HOME/.kokoro-xray/secrets.json" | jq '
-    .inbounds[0].port = 18444
+    .inbounds[0].listen = "127.0.0.1"
+    | .inbounds[0].port = 14443
     | .inbounds[0].settings.fallbacks[0].dest = "127.0.0.1:18080"
     | .routing.rules = [{type:"field",network:"tcp,udp",outboundTag:"DIRECT"}]
     | .outbounds |= map(if .tag == "DIRECT" then
@@ -53,10 +54,8 @@ jq -nr -f "$ROOT/lib/caddy.jq" --slurpfile cfg "$HOME/.kokoro-xray/config.json" 
 # Keep production routing, changing only test ports, ACME, and the test certificate.
 jq --arg cert "$TMP/tls.crt" --arg key "$TMP/tls.key" --arg admin "unix/$TMP/admin.sock" '
     walk(if type == "string" then
-        if . == ":443" then "127.0.0.1:14443"
+        if . == "127.0.0.1:8445" then "127.0.0.1:18445"
         elif . == ":80" then "127.0.0.1:18000"
-        elif . == "127.0.0.1:8444" then "127.0.0.1:18444"
-        elif . == "tcp/127.0.0.1:8444" then "tcp/127.0.0.1:18444"
         elif . == "127.0.0.1:8080" then "127.0.0.1:18080"
         elif . == "127.0.0.1:8081" then "127.0.0.1:18081"
         else . end else . end)
