@@ -33,10 +33,11 @@ printf '%s\n' "$reality_json" | jq -e '.outbounds[0].streamSettings.realitySetti
 printf '%s\n' "$reality_json" | jq -e --arg key "$expected_pbk" '.outbounds[0].streamSettings.realitySettings.publicKey == $key' >/dev/null
 printf '%s\n' "$reality_json" | jq -e '.outbounds[0].streamSettings.realitySettings.shortId == "0123abcd"' >/dev/null
 printf '%s\n' "$reality_json" | jq -e '.outbounds[0].streamSettings.xhttpSettings.path | startswith("/")' >/dev/null
-expected_xmux='{"maxConcurrency":1,"hMaxRequestTimes":"600-900","hMaxReusableSecs":"1800-3000"}'
+expected_xmux='{"maxConcurrency":"8-16","hMaxRequestTimes":"600-900","hMaxReusableSecs":"1800-3000"}'
 printf '%s\n' "$reality_json" | jq -e --argjson xmux "$expected_xmux" '
     .outbounds[0].streamSettings.xhttpSettings | . == {path, xmux: $xmux}
 ' >/dev/null
+printf '%s\n' "$reality_json" | jq -e '.policy.levels["0"] == {handshake: 4, connIdle: 300, bufferSize: 512}' >/dev/null
 printf '%s\n' "$reality_json" | jq -e --arg encryption "$expected_encryption" '.outbounds[0].settings.vnext[0].users[0].encryption == $encryption' >/dev/null
 printf '%s\n' "$reality_json" | jq -e '.routing.rules[-1].outboundTag == "kokoro-reality"' >/dev/null
 
@@ -59,12 +60,14 @@ tls_json="$(kokoro_link_tls_json)"
 printf '%s\n' "$tls_json" | jq -e '.outbounds[0].tag == "kokoro-tls"' >/dev/null
 printf '%s\n' "$tls_json" | jq -e '.outbounds[0].streamSettings.security == "tls"' >/dev/null
 printf '%s\n' "$tls_json" | jq -e '.outbounds[0].streamSettings.tlsSettings.serverName == "cdn.example.com"' >/dev/null
+printf '%s\n' "$tls_json" | jq -e '.outbounds[0].streamSettings.tlsSettings.minVersion == "1.3"' >/dev/null
 printf '%s\n' "$tls_json" | jq -e '.outbounds[0].streamSettings.tlsSettings.fingerprint == "chrome"' >/dev/null
 printf '%s\n' "$tls_json" | jq -e '.outbounds[0].streamSettings.tlsSettings.alpn[0] == "h2"' >/dev/null
 printf '%s\n' "$tls_json" | jq -e '.outbounds[0].streamSettings.xhttpSettings.mode == "auto"' >/dev/null
 printf '%s\n' "$tls_json" | jq -e --arg encryption "$expected_encryption" '.outbounds[0].settings.vnext[0].users[0].encryption == $encryption' >/dev/null
 printf '%s\n' "$tls_json" | jq -e '.outbounds[0].streamSettings.xhttpSettings.xPaddingObfsMode == true' >/dev/null
 printf '%s\n' "$tls_json" | jq -e --argjson xmux "$expected_xmux" '.outbounds[0].streamSettings.xhttpSettings.xmux == $xmux' >/dev/null
+printf '%s\n' "$tls_json" | jq -e '.policy.levels["0"] == {handshake: 4, connIdle: 300, bufferSize: 512}' >/dev/null
 printf '%s\n' "$tls_json" | jq -e '.dns.servers == ["https://cloudflare-dns.com/dns-query"]' >/dev/null
 printf '%s\n' "$tls_json" | jq -e '.dns.queryStrategy == "UseIP"' >/dev/null
 printf '%s\n' "$tls_json" | jq -e '.routing.rules[0].outboundTag == "BLOCK"' >/dev/null
@@ -113,14 +116,19 @@ hysteria="$(kokoro_link_hysteria_url | tr -d '\n')"
 hysteria_json="$(kokoro_link_show --json hysteria)"
 printf '%s\n' "$hysteria_json" | jq -e '.outbounds[0].settings.port == 443' >/dev/null
 printf '%s\n' "$hysteria_json" | jq -e '.routing.rules == [{"type":"field","network":"tcp,udp","outboundTag":"kokoro-hysteria2"}]' >/dev/null
+printf '%s\n' "$hysteria_json" | jq -e '.policy.levels["0"] == {handshake: 4, connIdle: 300, bufferSize: 512}' >/dev/null
 printf '%s\n' "$hysteria_json" | jq -e '
     .outbounds[0].streamSettings.finalmask.udp[1] == {
       "type": "udphop",
       "settings": {"mode":"intervalremote","interval":"10-20","remotePorts":"443,20000-20020"}
     }
     and (.outbounds[0].streamSettings.finalmask.quicParams | has("udpHop") | not)
+    and .outbounds[0].streamSettings.finalmask.quicParams.maxStreamReceiveWindow == 16777216
+    and .outbounds[0].streamSettings.finalmask.quicParams.maxConnectionReceiveWindow == 41943040
+    and .outbounds[0].streamSettings.finalmask.quicParams.keepAlivePeriod == 15
 ' >/dev/null
 printf '%s\n' "$hysteria_json" | jq -e '.outbounds[0].streamSettings.tlsSettings.serverName == "hy2.example.com"' >/dev/null
+printf '%s\n' "$hysteria_json" | jq -e '.outbounds[0].streamSettings.tlsSettings.minVersion == "1.3"' >/dev/null
 printf '%s\n' "$hysteria_json" | jq -e '
     .outbounds[0].streamSettings.finalmask.udp[0].type == "salamander"
     and (.outbounds[0].streamSettings.finalmask.udp[0].settings | has("packetSize") | not)

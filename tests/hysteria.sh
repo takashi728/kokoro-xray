@@ -40,7 +40,10 @@ jq -e '
     .tag == "HYSTERIA2_IN"
     and .port == 443
     and .streamSettings.method == "hysteria"
+    and .streamSettings.tlsSettings.minVersion == "1.3"
     and .streamSettings.finalmask.quicParams.bbrProfile == "aggressive"
+    and .streamSettings.finalmask.quicParams.maxStreamReceiveWindow == 16777216
+    and .streamSettings.finalmask.quicParams.maxConnectionReceiveWindow == 41943040
     and .streamSettings.finalmask.udp[0].type == "salamander"
     and (.streamSettings.finalmask.udp[0].settings | has("packetSize") | not)
     and (.streamSettings.finalmask.udp | length == 1)

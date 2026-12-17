@@ -110,6 +110,15 @@ kokoro_link_hysteria_json() {
         --arg profile "$profile" \
         '{
           log: { loglevel: "warning" },
+          policy: {
+            levels: {
+              "0": {
+                handshake: 4,
+                connIdle: 300,
+                bufferSize: 512
+              }
+            }
+          },
           inbounds: [
             {
               tag: "socks-in",
@@ -140,6 +149,7 @@ kokoro_link_hysteria_json() {
                 security: "tls",
                 tlsSettings: {
                   serverName: $domain,
+                  minVersion: "1.3",
                   alpn: ["h3"],
                   fingerprint: "chrome"
                 },
@@ -167,7 +177,12 @@ kokoro_link_hysteria_json() {
                   ],
                   quicParams: {
                     congestion: $congestion,
-                    bbrProfile: $profile
+                    bbrProfile: $profile,
+                    initStreamReceiveWindow: 16777216,
+                    maxStreamReceiveWindow: 16777216,
+                    initConnectionReceiveWindow: 41943040,
+                    maxConnectionReceiveWindow: 41943040,
+                    keepAlivePeriod: 15
                   }
                 }
               }
@@ -202,7 +217,7 @@ kokoro_link_vless_json() {
             {
               path: $path,
               xmux: {
-                maxConcurrency: 1,
+                maxConcurrency: "8-16",
                 hMaxRequestTimes: "600-900",
                 hMaxReusableSecs: "1800-3000"
               }
@@ -232,6 +247,12 @@ kokoro_link_vless_json() {
               error("unsupported XHTTP client security: \($security)")
             end;
 
+          def client_sockopt:
+            {
+              tcpKeepAliveIdle: 300,
+              tcpKeepAliveInterval: 30
+            };
+
           def stream_settings:
             if $security == "tls" then
               {
@@ -239,9 +260,11 @@ kokoro_link_vless_json() {
                 security: "tls",
                 tlsSettings: {
                   serverName: $server_name,
+                  minVersion: "1.3",
                   fingerprint: "chrome",
                   alpn: (if $transport == "raw" then ["h2", "http/1.1"] else ["h2"] end)
-                }
+                },
+                sockopt: client_sockopt
               } + (if $transport == "xhttp" then {xhttpSettings: xhttp_settings} else {} end)
             elif $security == "reality" then
               {
@@ -253,7 +276,8 @@ kokoro_link_vless_json() {
                   publicKey: $public_key,
                   shortId: $short_id,
                   spiderX: "/"
-                }
+                },
+                sockopt: client_sockopt
               } + (if $transport == "xhttp" then {xhttpSettings: xhttp_settings} else {} end)
             else
               error("unsupported XHTTP client security: \($security)")
@@ -345,6 +369,15 @@ kokoro_link_vless_json() {
 
           {
             log: { loglevel: "warning" },
+            policy: {
+              levels: {
+                "0": {
+                  handshake: 4,
+                  connIdle: 300,
+                  bufferSize: 512
+                }
+              }
+            },
             dns: {
               servers: ["https://cloudflare-dns.com/dns-query"],
               queryStrategy: "UseIP"
