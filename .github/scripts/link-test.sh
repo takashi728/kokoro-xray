@@ -12,6 +12,7 @@ export KOKORO_PUBLIC_ADDRESS=203.0.113.10
 HOME="$tmp_home" KOKORO_ROOT="$ROOT" bash <<'SCRIPT'
 set -euo pipefail
 source "${KOKORO_ROOT}/lib/link.sh"
+kokoro_ensure_state >/dev/null
 
 expected_pbk="$(kokoro_sec '.inbound.reality.public_key')"
 expected_encryption="$(kokoro_sec '.inbound.vless_encryption.encryption')"

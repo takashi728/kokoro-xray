@@ -10,9 +10,8 @@ kokoro_preflight() {
     role="$(kokoro_cfg '.role')"
     mode="$(kokoro_cfg '.inbound.mode')"
 
-    [[ -n "$role" && "$role" != "null" ]] || kokoro_die "role not set (edge or exit)"
-
     kokoro_preflight_paths
+    [[ -n "$role" && "$role" != "null" ]] || kokoro_die "role not set (edge or exit)"
 
     case "$role" in
         edge) kokoro_preflight_edge "$mode" ;;
@@ -99,7 +98,7 @@ kokoro_preflight_edge() {
 }
 
 kokoro_preflight_hysteria() {
-    local cdn="${1:-}" domain email ports interval masquerade item from to
+    local cdn="${1:-}" domain email ports interval masquerade cert key item from to
     local -a items
     domain="$(kokoro_cfg '.inbound.hysteria.domain' | tr '[:upper:]' '[:lower:]')"
     email="$(kokoro_cfg '.inbound.hysteria.acme_email')"
