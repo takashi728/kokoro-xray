@@ -29,7 +29,7 @@ kokoro_preflight() {
 kokoro_preflight_paths() { kokoro_validate_service_paths; }
 
 kokoro_preflight_edge() {
-    local mode="$1" cdn="" decryption encryption transport
+    local mode="$1" cdn="" decryption encryption transport hy_enabled hy_domain
     transport="$(kokoro_cfg '.inbound.transport // "xhttp"')"
     case "$transport" in
         raw|xhttp) ;;
@@ -64,7 +64,12 @@ kokoro_preflight_edge() {
         if [[ "$transport" == raw ]]; then
             [[ "$cdn" =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$ ]] ||
                 kokoro_die "RAW TLS requires a valid direct domain"
-            [[ "$(kokoro_cfg '.caddy.use_l4')" == true ]] || kokoro_die "RAW TLS requires caddy.use_l4=true"
+            hy_enabled="$(kokoro_cfg '.inbound.hysteria.enabled // false')"
+            hy_domain="$(kokoro_cfg '.inbound.hysteria.domain')"
+            hy_domain="${hy_domain,,}"
+            if [[ "$mode" == both || ( "$hy_enabled" == true && "$hy_domain" != "$cdn" ) ]]; then
+                [[ "$(kokoro_cfg '.caddy.use_l4')" == true ]] || kokoro_die "RAW TLS in this mode requires caddy.use_l4=true"
+            fi
             if [[ "$mode" == both ]] && kokoro_cfg '.inbound.reality.server_names' | jq -e --arg domain "$cdn" 'map(ascii_downcase) | index($domain) != null' >/dev/null; then
                 kokoro_die "RAW TLS domain must differ from the REALITY SNI in both mode"
             fi

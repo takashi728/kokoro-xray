@@ -13,9 +13,10 @@ def hy_enabled: cfg.inbound.hysteria.enabled;
 def hy_domain: cfg.inbound.hysteria.domain // "" | ascii_downcase;
 def hy_masquerade: cfg.inbound.hysteria.masquerade | ascii_downcase | split(".") | map(@uri) | join(".");
 def same_domain: tls_enabled and hy_enabled and cdn == hy_domain;
+def raw_tls_direct: raw_tls and cfg.inbound.mode == "tls" and ((hy_enabled | not) or same_domain);
 def needs_l4:
   cfg.caddy.use_l4 and
-  (raw_tls or cfg.inbound.mode == "both" or (cfg.inbound.mode == "reality" and hy_enabled));
+  ((raw_tls and (raw_tls_direct | not)) or cfg.inbound.mode == "both" or (cfg.inbound.mode == "reality" and hy_enabled));
 def email:
   if (cfg.inbound.tls.acme_email // "") != "" then cfg.inbound.tls.acme_email
   elif (cfg.inbound.hysteria.acme_email // "") != "" then cfg.inbound.hysteria.acme_email
@@ -65,7 +66,7 @@ def l4_block: if needs_l4 then
 "
 else "" end;
 
-def no_h3_block: if hy_enabled and (needs_l4 | not) then
+def no_h3_block: if hy_enabled and (needs_l4 | not) and (raw_tls_direct | not) then
 "    servers :443 {
         protocols h1 h2
     }
@@ -130,17 +131,20 @@ def hysteria_global: if hy_enabled then
 else "" end;
 
 def raw_tls_global: if raw_tls then
-"    storage file_system /var/lib/kokoro-caddy
+"\(if raw_tls_direct then "    https_port 8445\n" else "" end)    storage file_system /var/lib/kokoro-caddy
     acme_ca https://acme-v02.api.letsencrypt.org/directory
     servers 127.0.0.1:8080 {
         protocols h1 h2c
     }
-"
+\(if raw_tls_direct then "    servers 127.0.0.1:8445 {
+        protocols h1 h2
+    }
+" else "" end)"
 else "" end;
 
 def raw_tls_sites: if raw_tls then
 "\(cdn) {
-    tls {
+\(if raw_tls_direct then "    bind 127.0.0.1\n" else "" end)    tls {
         issuer acme {
             disable_tlsalpn_challenge
         }

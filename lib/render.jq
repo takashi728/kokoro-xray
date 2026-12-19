@@ -10,6 +10,10 @@ def flow: if raw then "xtls-rprx-vision" else "" end;
 def role: cfg.role;
 def hysteria_enabled: cfg.inbound.hysteria.enabled;
 def outbound_proxy: sec.outbound_proxy;
+def tls_domain_lower: (if raw then cfg.inbound.tls.domain else cfg.inbound.tls.cdn_domain end) // "" | ascii_downcase;
+def hy_domain_lower: (cfg.inbound.hysteria.domain // "") | ascii_downcase;
+def raw_tls_direct:
+  raw and mode == "tls" and ((hysteria_enabled | not) or (tls_domain_lower != "" and tls_domain_lower == hy_domain_lower));
 def vless_decryption:
   if cfg.inbound.vless_encryption.enabled
   then sec.inbound.vless_encryption.decryption
@@ -19,12 +23,24 @@ def vless_decryption:
 def log_block: { log: { loglevel: "warning" } };
 
 def policy_block: {
-  policy: { levels: { "0": { handshake: 2, connIdle: 120 } } }
+  policy: { levels: { "0": { handshake: 4, connIdle: 300, bufferSize: 512 } } }
+};
+
+def raw_public_sockopt: {
+  tcpFastOpen: true,
+  tcpKeepAliveIdle: 300,
+  tcpKeepAliveInterval: 30
+};
+def direct_outbound_sockopt: {
+  tcpKeepAliveIdle: 300,
+  tcpKeepAliveInterval: 30
 };
 
 def reality_listen: if mode == "reality" and (hysteria_enabled | not) then "0.0.0.0" else "127.0.0.1" end;
 def reality_port: if mode == "reality" and (hysteria_enabled | not) then 443 else 8443 end;
-def reality_sockopt: if reality_listen == "127.0.0.1" then { trustedXForwardedFor: ["Kokoro-Trusted-XFF"] } else {} end;
+def tls_listen: if raw_tls_direct then "0.0.0.0" else "127.0.0.1" end;
+def tls_port: if raw_tls_direct then 443 else 8444 end;
+def reality_sockopt: if reality_listen == "127.0.0.1" then { trustedXForwardedFor: ["Kokoro-Trusted-XFF"] } else raw_public_sockopt end;
 def tls_sockopt: { trustedXForwardedFor: ["Kokoro-Trusted-XFF"] };
 def xhttp_base_settings: { path: sec.inbound.xhttp_path };
 def xhttp_tls_settings: xhttp_base_settings + {
@@ -61,28 +77,30 @@ def reality_inbound: {
       privateKey: sec.inbound.reality.private_key,
       shortIds: sec.inbound.reality.short_ids
     }
-  } + (if raw then {} else {xhttpSettings: xhttp_base_settings, sockopt: reality_sockopt} end)),
+  } + (if raw then (if reality_listen == "0.0.0.0" then { sockopt: raw_public_sockopt } else {} end)
+       else {xhttpSettings: xhttp_base_settings, sockopt: reality_sockopt} end)),
   sniffing: ({ enabled: true, destOverride: ["http", "tls", "quic"] }
     + if raw then {routeOnly: true} else {} end)
 };
 
 def tls_inbound: {
   tag: (if raw then "TLS_RAW_IN" else "TLS_XHTTP_IN" end),
-  listen: "127.0.0.1",
-  port: 8444,
+  listen: tls_listen,
+  port: tls_port,
   protocol: "vless",
   settings: ({
     clients: [{ id: sec.inbound.uuid, flow: flow }],
     decryption: (if raw then "none" else vless_decryption end)
   } + (if raw then {fallbacks: [{dest: "127.0.0.1:8080", xver: 0}]} else {} end)),
-  streamSettings: (if raw then {
+  streamSettings: (if raw then ({
     network: "raw",
     security: "tls",
     tlsSettings: {
+      minVersion: "1.3",
       alpn: ["h2", "http/1.1"],
       certificates: [{certificateFile: cfg.paths.tls_cert, keyFile: cfg.paths.tls_key}]
     }
-  } else {
+  } + (if raw_tls_direct then { sockopt: raw_public_sockopt } else {} end)) else {
     network: transport,
     security: "none",
     xhttpSettings: xhttp_tls_settings,
@@ -105,6 +123,7 @@ def hysteria_inbound: {
     method: "hysteria",
     security: "tls",
     tlsSettings: {
+      minVersion: "1.3",
       alpn: ["h3"],
       certificates: [{
         certificateFile: cfg.paths.hysteria_cert,
@@ -129,7 +148,11 @@ def hysteria_inbound: {
       }],
       quicParams: {
         congestion: cfg.inbound.hysteria.congestion,
-        bbrProfile: cfg.inbound.hysteria.bbr_profile
+        bbrProfile: cfg.inbound.hysteria.bbr_profile,
+        initStreamReceiveWindow: 16777216,
+        maxStreamReceiveWindow: 16777216,
+        initConnectionReceiveWindow: 41943040,
+        maxConnectionReceiveWindow: 41943040
       }
     }
   },
@@ -137,7 +160,7 @@ def hysteria_inbound: {
 };
 
 def base_outbounds: [
-  { tag: "DIRECT", protocol: "freedom" },
+  { tag: "DIRECT", protocol: "freedom", streamSettings: { sockopt: direct_outbound_sockopt } },
   { tag: "BLOCK", protocol: "blackhole" }
 ];
 

@@ -21,13 +21,21 @@ kokoro_caddy_version() {
 }
 
 kokoro_caddy_needs_l4() {
-    local mode use_l4 hysteria
+    local mode use_l4 hysteria transport tls_domain hy_domain
     mode="$(kokoro_cfg '.inbound.mode')"
     use_l4="$(kokoro_cfg '.caddy.use_l4')"
     hysteria="$(kokoro_cfg '.inbound.hysteria.enabled // false')"
-    [[ "$use_l4" == "true" &&
-       ( "$mode" == "both" || ( "$mode" == "reality" && "$hysteria" == "true" ) ||
-         ( "$(kokoro_cfg '.inbound.transport // "xhttp"')" == raw && "$mode" == tls ) ) ]]
+    transport="$(kokoro_cfg '.inbound.transport // "xhttp"')"
+    [[ "$use_l4" == "true" ]] || return 1
+    if [[ "$mode" == "both" || ( "$mode" == "reality" && "$hysteria" == "true" ) ]]; then
+        return 0
+    fi
+    if [[ "$transport" == raw && "$mode" == tls && "$hysteria" == "true" ]]; then
+        tls_domain="$(kokoro_tls_domain)"
+        hy_domain="$(kokoro_cfg '.inbound.hysteria.domain')"
+        [[ "${tls_domain,,}" != "${hy_domain,,}" ]] && return 0
+    fi
+    return 1
 }
 
 kokoro_caddy_installed_matches() {
@@ -319,7 +327,6 @@ kokoro_caddy_build() {
         kokoro_run_cmd "caddy build" /usr/local/bin/xcaddy build "$caddy_version" --output "$staged" \
             || kokoro_die "failed to build Caddy ${caddy_version}"
     fi
-
 }
 
 kokoro_caddy_install_service() {
@@ -472,6 +479,13 @@ kokoro_hysteria_prepare_certificate() {
 
 kokoro_tls_prepare_certificate() {
     kokoro_raw_tls_enabled || return 0
-    [[ "$(kokoro_cfg '.caddy.use_l4')" == true ]] || kokoro_die "RAW TLS requires caddy.use_l4=true"
-    kokoro_caddy_prepare_certificate "$(kokoro_tls_domain)" tls
+    local mode hy_enabled tls_domain hy_domain
+    mode="$(kokoro_cfg '.inbound.mode')"
+    hy_enabled="$(kokoro_cfg '.inbound.hysteria.enabled // false')"
+    tls_domain="$(kokoro_tls_domain)"
+    hy_domain="$(kokoro_cfg '.inbound.hysteria.domain')"
+    if [[ "$mode" == both || ( "$hy_enabled" == true && "${hy_domain,,}" != "${tls_domain,,}" ) ]]; then
+        [[ "$(kokoro_cfg '.caddy.use_l4')" == true ]] || kokoro_die "RAW TLS in this mode requires caddy.use_l4=true"
+    fi
+    kokoro_caddy_prepare_certificate "$tls_domain" tls
 }
