@@ -45,9 +45,13 @@ kokoro_link_tls_url() {
 
 kokoro_link_reality_url() {
     kokoro_ensure_state
-    local uuid path sni pub sid mode host encryption
+    local uuid path sni pub sid mode host encryption transport
     mode="$(kokoro_cfg '.inbound.mode')"
     [[ "$mode" == "reality" || "$mode" == "both" ]] || return 0
+    transport="$(kokoro_cfg '.inbound.transport // "xhttp"')"
+    if [[ "$transport" == xhttp && "$(kokoro_cfg '.inbound.xhttp_split')" == true ]]; then
+        return 0
+    fi
     uuid="$(kokoro_sec '.inbound.uuid')"
     path="$(kokoro_sec '.inbound.xhttp_path')"
     sni="$(kokoro_cfg '.inbound.reality.server_names[0]')"
@@ -55,7 +59,7 @@ kokoro_link_reality_url() {
     sid="$(kokoro_sec '.inbound.reality.short_ids[0]')"
     encryption="$(kokoro_link_vless_encryption)"
     host="$(kokoro_link_public_address)"
-    if [[ "$(kokoro_cfg '.inbound.transport // "xhttp"')" == raw ]]; then
+    if [[ "$transport" == raw ]]; then
         [[ "$host" == *:* ]] && host="[$host]"
         printf 'vless://%s@%s:443?encryption=%s&security=reality&type=tcp&flow=xtls-rprx-vision-udp443&pbk=%s&fp=chrome&sni=%s&sid=%s#kokoro-raw-reality\n' \
             "$uuid" "$host" "$encryption" "$pub" "$sni" "$sid"
@@ -125,13 +129,15 @@ kokoro_link_hysteria_json() {
               listen: "127.0.0.1",
               port: 10808,
               protocol: "socks",
-              settings: { udp: true }
+              settings: { udp: true },
+              sniffing: { enabled: true, destOverride: ["http", "tls", "quic"], routeOnly: true }
             },
             {
               tag: "http-in",
               listen: "127.0.0.1",
               port: 10809,
-              protocol: "http"
+              protocol: "http",
+              sniffing: { enabled: true, destOverride: ["http", "tls", "quic"], routeOnly: true }
             }
           ],
           outbounds: [
@@ -198,6 +204,7 @@ kokoro_link_hysteria_json() {
 kokoro_link_vless_json() {
     local address="$1" tag="$2" security="$3" server_name="$4"
     local public_key="$5" short_id="$6" path="$7" uuid="$8" encryption="$9"
+    local alpn="${10:-h2}" xhttp_mode="${11:-auto}"
 
     jq -n \
         --slurpfile presets "${KOKORO_ROOT}/data/outbound-proxy-presets.json" \
@@ -211,6 +218,9 @@ kokoro_link_vless_json() {
         --arg path "$path" \
         --arg uuid "$uuid" \
         --arg encryption "$encryption" \
+        --arg alpn "$alpn" \
+        --arg xhttp_mode "$xhttp_mode" \
+        --argjson split "$(kokoro_cfg '.inbound.xhttp_split == true')" \
         --arg transport "$(kokoro_cfg '.inbound.transport // "xhttp"')" \
         '
           def xhttp_base_settings:
@@ -219,15 +229,16 @@ kokoro_link_vless_json() {
               xmux: {
                 maxConcurrency: "8-16",
                 hMaxRequestTimes: "600-900",
-                hMaxReusableSecs: "1800-3000"
+                hMaxReusableSecs: "1800-3000",
+                hKeepAlivePeriod: 30
               }
             };
 
           def xhttp_settings:
-            if $security == "tls" then
+            if $security == "tls" or $split then
               xhttp_base_settings + {
                 host: $server_name,
-                mode: "auto",
+                mode: $xhttp_mode,
                 sessionIDTable: "Base62",
                 sessionIDLength: "22-26",
                 xPaddingKey: "v",
@@ -239,7 +250,7 @@ kokoro_link_vless_json() {
                 xPaddingPlacement: "queryInHeader",
                 scMaxEachPostBytes: 2000000,
                 uplinkDataPlacement: "body",
-                scMinPostsIntervalMs: 10
+                scMinPostsIntervalMs: 1
               }
             elif $security == "reality" then
               xhttp_base_settings
@@ -262,7 +273,7 @@ kokoro_link_vless_json() {
                   serverName: $server_name,
                   minVersion: "1.3",
                   fingerprint: "chrome",
-                  alpn: (if $transport == "raw" then ["h2", "http/1.1"] else ["h2"] end)
+                  alpn: (if $transport == "raw" then ["h2", "http/1.1"] else [$alpn] end)
                 },
                 sockopt: client_sockopt
               } + (if $transport == "xhttp" then {xhttpSettings: xhttp_settings} else {} end)
@@ -388,13 +399,15 @@ kokoro_link_vless_json() {
                 listen: "127.0.0.1",
                 port: 10808,
                 protocol: "socks",
-                settings: { udp: true }
+                settings: { udp: true },
+                sniffing: { enabled: true, destOverride: ["http", "tls", "quic"], routeOnly: true }
               },
               {
                 tag: "http-in",
                 listen: "127.0.0.1",
                 port: 10809,
-                protocol: "http"
+                protocol: "http",
+                sniffing: { enabled: true, destOverride: ["http", "tls", "quic"], routeOnly: true }
               }
             ],
             outbounds: [
@@ -431,17 +444,17 @@ kokoro_link_vless_json() {
 
 kokoro_link_tls_json() {
     kokoro_ensure_state
-    local uuid path mode cdn encryption
+    local uuid path mode cdn encryption address="${1:-}" alpn="${2:-h2}" xhttp_mode="${4:-auto}"
     mode="$(kokoro_cfg '.inbound.mode')"
     [[ "$mode" == "tls" || "$mode" == "both" ]] || return 1
     uuid="$(kokoro_sec '.inbound.uuid')"
     path="$(kokoro_sec '.inbound.xhttp_path')"
-    cdn="$(kokoro_tls_domain)"
+    cdn="${3:-$(kokoro_tls_domain)}"
     encryption="$(kokoro_link_vless_encryption tls)"
     [[ -n "$cdn" && "$cdn" != "null" ]] || return 1
 
-    kokoro_link_vless_json "$cdn" "kokoro-tls" "tls" "$cdn" "" "" \
-        "$path" "$uuid" "$encryption"
+    kokoro_link_vless_json "${address:-$cdn}" "kokoro-tls" "tls" "$cdn" "" "" \
+        "$path" "$uuid" "$encryption" "$alpn" "$xhttp_mode"
 }
 
 kokoro_link_reality_json() {
@@ -455,13 +468,98 @@ kokoro_link_reality_json() {
     public_key="$(kokoro_sec '.inbound.reality.public_key')"
     short_id="$(kokoro_sec '.inbound.reality.short_ids[0]')"
     encryption="$(kokoro_link_vless_encryption)"
-    address="$(kokoro_link_public_address)"
+    address="${1:-}"
+    [[ -n "$address" ]] || address="$(kokoro_link_public_address)"
     [[ -n "$uuid" && -n "$sni" && -n "$public_key" && -n "$short_id" ]] ||
         return 1
     [[ "$(kokoro_cfg '.inbound.transport // "xhttp"')" == raw || -n "$path" ]] || return 1
 
     kokoro_link_vless_json "$address" "kokoro-reality" "reality" "$sni" \
         "$public_key" "$short_id" "$path" "$uuid" "$encryption"
+}
+
+kokoro_link_xhttp_leg() {
+    local spec="$1" role="${2:-single}" kind="${1%%=*}" address="" xhttp_mode="auto"
+    case "$kind" in
+        reality|direct-h2|cdn-h2|cdn-h3) ;;
+        *) kokoro_die "unknown leg: $kind (use reality=IP, direct-h2=IP, cdn-h2[=IP], or cdn-h3[=IP])" ;;
+    esac
+    [[ "$spec" != *=* ]] || address="${spec#*=}"
+    if [[ "$kind" == reality || "$kind" == direct-h2 || "$spec" == *=* ]]; then
+        source "${KOKORO_ROOT}/lib/reality-asn.sh"
+        kokoro_reality_ip_literal "$address" ||
+            kokoro_die "use a literal IPv4 or unbracketed IPv6 address for $kind"
+    fi
+    case "$kind" in
+        reality) kokoro_link_reality_json "$address" || kokoro_die "REALITY profile is unavailable" ;;
+        direct-h2)
+            # Direct origin TLS skips CDN buffering; use streaming instead of packet-up.
+            case "$role" in
+                single) xhttp_mode="stream-one" ;;
+                up)     xhttp_mode="stream-up" ;;
+                *)      xhttp_mode="auto" ;;
+            esac
+            kokoro_link_tls_json "$address" h2 "" "$xhttp_mode" || kokoro_die "TLS profile is unavailable"
+            ;;
+        cdn-h2|cdn-h3)
+            kokoro_link_tls_json "$address" "${kind#cdn-}" "$(kokoro_cfg '.inbound.tls.split_domain // ""')" "auto" ||
+                kokoro_die "TLS profile is unavailable"
+            ;;
+    esac
+}
+
+kokoro_link_xhttp_split_json() {
+    [[ $# -ge 1 && $# -le 2 ]] ||
+        kokoro_die "usage: kokoro-xray link --json xhttp-split UP [DOWN]"
+    kokoro_ensure_state
+    [[ "$(kokoro_cfg '.role == "edge" and .inbound.transport == "xhttp"')" == true ]] ||
+        kokoro_die "XHTTP profiles require an XHTTP edge"
+    [[ -n "$(kokoro_sec '.inbound.uuid')" && -n "$(kokoro_sec '.inbound.xhttp_path')" ]] ||
+        kokoro_die "XHTTP credentials missing; finish edge setup first"
+    local up down
+    if [[ $# == 2 && ( "${1%%=*}" == reality || "${2%%=*}" == reality ) &&
+          "${1%%=*}" != "${2%%=*}" ]]; then
+        [[ "$(kokoro_cfg '.inbound.xhttp_split')" == true ]] ||
+            kokoro_die "mixed legs require xhttp-split on, then apply"
+        kokoro_xhttp_split_check
+    fi
+    if [[ $# == 1 ]]; then
+        up="$(kokoro_link_xhttp_leg "$1" single)" || return 1
+        printf '%s\n' "$up"
+        return
+    fi
+    up="$(kokoro_link_xhttp_leg "$1" up)" || return 1
+    down="$(kokoro_link_xhttp_leg "$2" down)" || return 1
+    jq --slurpfile down <(printf '%s\n' "$down") '
+        $down[0].outbounds[0] as $leg
+        | .outbounds[0].streamSettings.xhttpSettings.downloadSettings = (
+                ($leg.streamSettings | .xhttpSettings |= del(
+                    .mode,
+                    .uplinkHTTPMethod,
+                    .scMaxEachPostBytes,
+                    .scMinPostsIntervalMs,
+                    .uplinkDataPlacement
+                )) + ($leg.settings.vnext[0] | {address, port})
+            )
+    ' <<<"$up"
+}
+
+kokoro_link_round_robin_json() {
+    local strategy="leastPing"
+    if [[ "${1:-}" == --strategy ]]; then
+        [[ $# -ge 2 ]] || kokoro_die "usage: kokoro-xray link --json round-robin [--strategy leastPing|roundRobin] DIRECT_IP UP DOWN"
+        strategy="$2"
+        shift 2
+    fi
+    [[ $# == 3 ]] ||
+        kokoro_die "usage: kokoro-xray link --json round-robin [--strategy leastPing|roundRobin] DIRECT_IP UP DOWN"
+    local direct split hy2
+    hy2="$(kokoro_link_hysteria_json)" ||
+        kokoro_die "round robin requires an enabled Hysteria2 profile"
+    direct="$(kokoro_link_xhttp_split_json "direct-h2=$1")" || return 1
+    split="$(kokoro_link_xhttp_split_json "$2" "$3")" || return 1
+    bash "${KOKORO_ROOT}/tools/xhttp-round-robin.sh" --strategy "$strategy" \
+        <(printf '%s\n' "$direct") <(printf '%s\n' "$split") <(printf '%s\n' "$hy2")
 }
 
 kokoro_link_qr_ensure() {
@@ -492,6 +590,10 @@ kokoro_link_show() {
         case "$1" in
             --qr) show_qr=true; shift ;;
             --json)
+                case "${2:-}" in
+                    xhttp-split) shift 2; kokoro_link_xhttp_split_json "$@"; return $? ;;
+                    round-robin) shift 2; kokoro_link_round_robin_json "$@"; return $? ;;
+                esac
                 if [[ $# -ge 2 && "${2:-}" != -* ]]; then
                     [[ "$2" == "tls" || "$2" == "reality" || "$2" == "hysteria" ]] ||
                         kokoro_die "unknown JSON profile: $2 (expected tls, reality, or hysteria)"
@@ -510,11 +612,15 @@ Usage:
   kokoro-xray link
   kokoro-xray link --qr
   kokoro-xray link --json [tls|reality|hysteria]
+  kokoro-xray link --json xhttp-split UP [DOWN]
+  kokoro-xray link --json round-robin [--strategy leastPing|roundRobin] DIRECT_IP UP DOWN
 
 Options:
   --qr                    Print terminal QR codes (requires qrencode)
   --json [tls|reality|hysteria]
                           Print a full Xray client JSON profile
+  UP / DOWN               reality=IP, direct-h2=IP, cdn-h2[=IP], or cdn-h3[=IP]
+  DIRECT_IP               IPv4 or unbracketed IPv6 for the standalone direct H2 path
 EOF
                 return 0
                 ;;
@@ -543,6 +649,9 @@ EOF
     reality_url="$(kokoro_link_reality_url)"
     tls_url="$(kokoro_link_tls_url)"
     hysteria_url="$(kokoro_link_hysteria_url)"
+    if [[ "$(kokoro_cfg '.inbound.xhttp_split')" == true ]]; then
+        kokoro_warn "REALITY share URL unavailable in split mode; use link --json reality"
+    fi
 
     [[ -n "$reality_url" || -n "$tls_url" || -n "$hysteria_url" ]] ||
         kokoro_die "no links for role/mode (edge required)"
