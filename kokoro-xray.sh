@@ -35,12 +35,36 @@ kokoro_dispatch() {
     case "$cmd" in
         edge)    bash "${KOKORO_ROOT}/roles/edge.sh" "$@" ;;
         exit)    bash "${KOKORO_ROOT}/roles/exit.sh" "$@" ;;
-        link)    bash "${KOKORO_ROOT}/roles/client.sh" "$@" ;;
+        link)    bash "${KOKORO_ROOT}/roles/client.sh" "$@" || exit $? ;;
         firewall)
             source "${KOKORO_ROOT}/lib/firewall.sh"
             kokoro_firewall_cli "$@"
             ;;
         apply)   source "${KOKORO_ROOT}/lib/apply.sh"; kokoro_apply ;;
+        xhttp-split)
+            kokoro_need_root
+            local usage="usage: kokoro-xray xhttp-split on|off|domain NAME"
+            case "${1:-}" in
+                on)
+                    [[ $# == 1 ]] || kokoro_die "$usage"
+                    kokoro_xhttp_split_check
+                    kokoro_cfg_set '.inbound.xhttp_split' 'true'
+                    kokoro_warn "re-export existing REALITY client JSON after applying"
+                    ;;
+                off)
+                    [[ $# == 1 ]] || kokoro_die "$usage"
+                    kokoro_cfg_set '.inbound.xhttp_split' 'false'
+                    ;;
+                domain)
+                    [[ $# == 2 ]] || kokoro_die "$usage"
+                    local domain="${2,,}"
+                    [[ -z "$domain" ]] || kokoro_xhttp_split_domain_check "$domain"
+                    kokoro_cfg_set_str '.inbound.tls.split_domain' "$domain"
+                    ;;
+                *) kokoro_die "$usage" ;;
+            esac
+            kokoro_log "saved; run kokoro-xray apply to activate"
+            ;;
         outbound-proxy)
             source "${KOKORO_ROOT}/lib/onboard.sh"
             kokoro_manage_outbound_proxy "$@" || exit $?

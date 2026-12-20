@@ -5,6 +5,7 @@
   "inbound": {
     "mode": "both",
     "transport": "xhttp",
+    "xhttp_split": false,
     "vless_encryption": {
       "enabled": true
     },
@@ -15,6 +16,7 @@
     "tls": {
       "domain": "",
       "cdn_domain": "",
+      "split_domain": "",
       "acme_email": ""
     },
     "hysteria": {

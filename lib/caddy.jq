@@ -8,7 +8,11 @@ def sni: cfg.inbound.reality.server_names[0] | ascii_downcase;
 def tls_enabled: cfg.inbound.mode == "tls" or cfg.inbound.mode == "both";
 def raw_tls: (cfg.inbound.transport // "xhttp") == "raw" and tls_enabled;
 def cdn: (if raw_tls then cfg.inbound.tls.domain else cfg.inbound.tls.cdn_domain end) // "" | ascii_downcase;
+def split_domain: (cfg.inbound.tls.split_domain // "") | ascii_downcase;
 def path: sec.inbound.xhttp_path;
+def xhttp_proxy_headers:
+  if cfg.inbound.xhttp_split == true then "header_up -X-Forwarded-For"
+  else "header_up Kokoro-Trusted-XFF 1" end;
 def hy_enabled: cfg.inbound.hysteria.enabled;
 def hy_domain: cfg.inbound.hysteria.domain // "" | ascii_downcase;
 def hy_masquerade: cfg.inbound.hysteria.masquerade | ascii_downcase | split(".") | map(@uri) | join(".");
@@ -30,7 +34,7 @@ def validate_inputs:
   if (($in.reality.server_names // []) | type != "array" or any(.[]; domain | not)) or
      (($in.mode == "both" or $in.mode == "reality") and (($in.reality.server_names | length) == 0))
   then error("invalid REALITY server_names")
-  elif any($in.tls.cdn_domain, $in.tls.domain; (absent or domain) | not) or
+  elif any($in.tls.cdn_domain, $in.tls.domain, $in.tls.split_domain; (absent or domain) | not) or
        (tls_enabled and (cdn | domain | not)) then error("invalid TLS domain")
   elif ($in.hysteria.domain | (absent or domain) | not) or
        (hy_enabled and ([$in.hysteria.domain, $in.hysteria.masquerade] | any(.[]; domain | not)))
@@ -73,12 +77,12 @@ def no_h3_block: if hy_enabled and (needs_l4 | not) and (raw_tls_direct | not) t
 "
 else "" end;
 
-def tls_site: if tls_enabled and (same_domain | not) and (raw_tls | not) then
-"\(cdn) {
+def xhttp_site($host):
+"\($host) {
     handle \(path)* {
         reverse_proxy 127.0.0.1:8444 {
             flush_interval -1
-            header_up Kokoro-Trusted-XFF 1
+            \(xhttp_proxy_headers)
             transport http {
                 versions h2c
                 read_buffer 65536
@@ -90,7 +94,11 @@ def tls_site: if tls_enabled and (same_domain | not) and (raw_tls | not) then
         respond \"ok\" 200
     }
 }
-"
+";
+
+def tls_site: if tls_enabled and (raw_tls | not) then
+  (if same_domain then "" else xhttp_site(cdn) end)
+  + (if split_domain == "" then "" else xhttp_site(split_domain) end)
 else "" end;
 
 def same_domain_site: if same_domain and (raw_tls | not) then
@@ -98,7 +106,7 @@ def same_domain_site: if same_domain and (raw_tls | not) then
     handle \(path)* {
         reverse_proxy 127.0.0.1:8444 {
             flush_interval -1
-            header_up Kokoro-Trusted-XFF 1
+            \(xhttp_proxy_headers)
             transport http {
                 versions h2c
                 read_buffer 65536
