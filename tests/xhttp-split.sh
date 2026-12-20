@@ -73,8 +73,8 @@ fails kokoro_xhttp_split_domain_check www.cloudflare.com
 fails profile direct-h2
 profile cdn-h3 direct-h2=2001:db8::42 >"$tmp/cdn-direct.json"
 jq -e '
-    .outbounds[0] | .settings.vnext[0].address == "SPLIT.EXAMPLE.COM"
-    and (.streamSettings | .tlsSettings.serverName == "SPLIT.EXAMPLE.COM"
+    .outbounds[0] | .settings.vnext[0].address == "split.example.com"
+    and (.streamSettings | .tlsSettings.serverName == "split.example.com"
       and .tlsSettings.alpn == ["h3"]
       and (.xhttpSettings.downloadSettings |
         .address == "2001:db8::42" and .tlsSettings.serverName == "cdn.example.com"

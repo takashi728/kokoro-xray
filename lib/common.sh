@@ -7,9 +7,10 @@ KOKORO_COMMON_LOADED=1
 PATH=/bin:/sbin:/usr/bin:/usr/sbin:/usr/local/bin:/usr/local/sbin:~/bin
 export PATH
 
-readonly RED='\033[0;31m'
-readonly GREEN='\033[0;32m'
-readonly YELLOW='\033[1;33m'
+readonly GREEN='\033[32m'
+readonly YELLOW='\033[33m'
+readonly RED='\033[31m'
+readonly CYAN='\033[36m'
 readonly BOLD='\033[1m'
 readonly NC='\033[0m'
 

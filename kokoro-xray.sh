@@ -11,7 +11,7 @@ kokoro_ensure_state
 kokoro_load_i18n
 
 menu() {
-    echo -e "${BOLD}kokoro-xray${NC} — $(kokoro_t menu_subtitle)"
+    echo -e "${CYAN}${BOLD}kokoro-xray${NC} $(kokoro_t menu_subtitle)"
     echo ""
     echo "  1) $(kokoro_t menu_edge)"
     echo "  2) $(kokoro_t menu_exit)"

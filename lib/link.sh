@@ -450,6 +450,7 @@ kokoro_link_tls_json() {
     uuid="$(kokoro_sec '.inbound.uuid')"
     path="$(kokoro_sec '.inbound.xhttp_path')"
     cdn="${3:-$(kokoro_tls_domain)}"
+    cdn="${cdn,,}"
     encryption="$(kokoro_link_vless_encryption tls)"
     [[ -n "$cdn" && "$cdn" != "null" ]] || return 1
 
