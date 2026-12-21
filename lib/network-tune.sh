@@ -8,6 +8,10 @@ source "${KOKORO_ROOT}/lib/common.sh"
 : "${KOKORO_MOD_BBR:=/etc/modules-load.d/kokoro-bbr.conf}"
 : "${KOKORO_NET_TUNE_HELPER:=/usr/local/libexec/kokoro-network-tune}"
 : "${KOKORO_RESOLVED_DNS_CONF:=/etc/systemd/resolved.conf.d/99-kokoro-dns.conf}"
+: "${KOKORO_OPENRESOLV_CONF:=/etc/resolvconf.conf}"
+: "${KOKORO_RESOLVCONF_HEAD:=/etc/resolvconf/resolv.conf.d/head}"
+: "${KOKORO_RESOLV_CONF:=/etc/resolv.conf}"
+: "${KOKORO_FAST_DNS_MARKER:=/etc/kokoro-fast-dns.conf}"
 
 kokoro_network_sysctl() {
     sysctl -n "$1" 2>/dev/null || echo ""
@@ -157,6 +161,19 @@ kokoro_network_tfo_want() { echo 3; }
 
 kokoro_network_qdisc_want() { echo "fq"; }
 
+kokoro_network_dns_list() {
+    local servers=""
+    if [[ -r "${KOKORO_RESOLV_CONF}" ]]; then
+        servers="$(awk '/^[[:space:]]*nameserver[[:space:]]+/ {print $2}' "${KOKORO_RESOLV_CONF}" 2>/dev/null | paste -sd ' ' - || true)"
+    fi
+    if [[ "$servers" == "127.0.0.53" ]] && command -v resolvectl >/dev/null 2>&1; then
+        local rservers
+        rservers="$(resolvectl dns 2>/dev/null | awk -F': ' 'NF > 1 && $2 != "" {print $2}' | tr ' ' '\n' | awk 'NF && !seen[$0]++' | paste -sd ' ' - || true)"
+        [[ -n "$rservers" ]] && servers="$rservers"
+    fi
+    printf '%s\n' "${servers:-?}"
+}
+
 kokoro_network_status_line() {
     local name current want ok
     name="$1"
@@ -219,6 +236,7 @@ kokoro_network_tune_check() {
     kokoro_network_status_ge_line "tcp_wmem_max" "$tcp_wmem_max" "$want_wmem_max"
     kokoro_network_status_line "tcp_mtu_probing" "$mtu_probing" "1"
     echo "  available_cc     $(kokoro_network_cc_list)"
+    echo "  dns_servers      $(kokoro_network_dns_list)"
 
     if [[ "$tfo4" == "$(kokoro_network_tfo_want)" \
         && ( ! -f /proc/sys/net/ipv6/tcp_fastopen || "$tfo6" == "$(kokoro_network_tfo_want)" ) \
@@ -440,6 +458,26 @@ if [[ -f /etc/systemd/resolved.conf.d/99-kokoro-dns.conf ]] \
     && command -v systemctl >/dev/null 2>&1 \
     && systemctl is-active --quiet systemd-resolved 2>/dev/null; then
     resolvectl dns "$iface" 1.1.1.1 1.0.0.1 8.8.8.8 2>/dev/null || true
+elif [[ -f /etc/resolvconf.conf ]] && grep -q '^# BEGIN kokoro-xray fast-dns$' /etc/resolvconf.conf 2>/dev/null; then
+    if ! grep -Eq '^[[:space:]]*nameserver[[:space:]]+1\.1\.1\.1([[:space:]]|$)' /etc/resolv.conf 2>/dev/null; then
+        resolvconf_bin="$(command -v resolvconf 2>/dev/null || true)"
+        [[ -n "$resolvconf_bin" || ! -x /usr/sbin/resolvconf ]] || resolvconf_bin=/usr/sbin/resolvconf
+        [[ -n "$resolvconf_bin" || ! -x /sbin/resolvconf ]] || resolvconf_bin=/sbin/resolvconf
+        [[ -n "$resolvconf_bin" ]] && "$resolvconf_bin" -u >/dev/null 2>&1 || true
+    fi
+elif [[ -f /etc/kokoro-fast-dns.conf && ! -L /etc/resolv.conf ]]; then
+    if ! grep -Eq '^[[:space:]]*nameserver[[:space:]]+1\.1\.1\.1([[:space:]]|$)' /etc/resolv.conf 2>/dev/null; then
+        tmp_resolv="$(mktemp)"
+        {
+            printf '%s\n' '# Managed by kokoro-xray (--fast-dns)'
+            printf '%s\n' 'nameserver 1.1.1.1' 'nameserver 1.0.0.1' 'nameserver 8.8.8.8'
+            if [[ -r /etc/resolv.conf ]]; then
+                grep -E '^[[:space:]]*(search|domain|options)[[:space:]]+' /etc/resolv.conf || true
+            fi
+        } >"$tmp_resolv"
+        chmod 644 "$tmp_resolv"
+        mv "$tmp_resolv" /etc/resolv.conf
+    fi
 fi
 EOF
 }
@@ -484,6 +522,44 @@ kokoro_network_tune_install_nic_service() {
     fi
 }
 
+kokoro_network_find_resolvconf() {
+    local candidate
+    if candidate="$(command -v resolvconf 2>/dev/null)"; then
+        printf '%s\n' "$candidate"
+        return 0
+    fi
+    for candidate in /usr/sbin/resolvconf /sbin/resolvconf; do
+        if [[ -x "$candidate" ]]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+kokoro_network_set_managed_block() {
+    local file="$1" block="$2" tmp
+    install -d -m 755 "$(dirname "$file")"
+    tmp="$(mktemp)"
+    if [[ -f "$file" ]]; then
+        awk '
+            /^# BEGIN kokoro-xray fast-dns$/ { skip = 1; next }
+            /^# END kokoro-xray fast-dns$/ { skip = 0; next }
+            !skip { print }
+        ' "$file" >"$tmp"
+    fi
+    if [[ -s "$tmp" ]]; then
+        printf '\n' >>"$tmp"
+    fi
+    {
+        printf '%s\n' '# BEGIN kokoro-xray fast-dns'
+        printf '%s\n' "$block"
+        printf '%s\n' '# END kokoro-xray fast-dns'
+    } >>"$tmp"
+    chmod 644 "$tmp"
+    mv "$tmp" "$file"
+}
+
 kokoro_network_fast_dns_write() {
     install -d -m 755 "$(dirname "${KOKORO_RESOLVED_DNS_CONF}")"
     cat >"${KOKORO_RESOLVED_DNS_CONF}" <<'EOF'
@@ -495,17 +571,66 @@ EOF
     chmod 644 "${KOKORO_RESOLVED_DNS_CONF}"
 }
 
+kokoro_network_fast_dns_write_openresolv() {
+    kokoro_network_set_managed_block "${KOKORO_OPENRESOLV_CONF}" 'name_servers="1.1.1.1 1.0.0.1 8.8.8.8"'
+}
+
+kokoro_network_fast_dns_write_resolvconf_head() {
+    kokoro_network_set_managed_block "${KOKORO_RESOLVCONF_HEAD}" $'nameserver 1.1.1.1\nnameserver 1.0.0.1\nnameserver 8.8.8.8'
+}
+
+kokoro_network_fast_dns_write_resolv_conf() {
+    local tmp target
+    if [[ -L "${KOKORO_RESOLV_CONF}" ]]; then
+        target="$(readlink -f "${KOKORO_RESOLV_CONF}" 2>/dev/null || true)"
+        if [[ "$target" == */systemd/resolve/* ]]; then
+            kokoro_warn "${KOKORO_RESOLV_CONF} points to systemd-resolved stub; skipping direct write"
+            return 1
+        fi
+    fi
+    install -d -m 755 "$(dirname "${KOKORO_RESOLV_CONF}")" "$(dirname "${KOKORO_FAST_DNS_MARKER}")"
+    tmp="$(mktemp)"
+    {
+        printf '%s\n' '# Managed by kokoro-xray (--fast-dns)'
+        printf '%s\n' 'nameserver 1.1.1.1' 'nameserver 1.0.0.1' 'nameserver 8.8.8.8'
+        if [[ -r "${KOKORO_RESOLV_CONF}" ]]; then
+            grep -E '^[[:space:]]*(search|domain|options)[[:space:]]+' "${KOKORO_RESOLV_CONF}" || true
+        fi
+    } >"$tmp"
+    chmod 644 "$tmp"
+    mv "$tmp" "${KOKORO_RESOLV_CONF}"
+    printf '%s\n' '# Managed by kokoro-xray (--fast-dns)' >"${KOKORO_FAST_DNS_MARKER}"
+    chmod 644 "${KOKORO_FAST_DNS_MARKER}"
+}
+
 kokoro_network_fast_dns_apply() {
-    if ! command -v systemctl >/dev/null 2>&1 || ! systemctl is-active --quiet systemd-resolved 2>/dev/null; then
-        kokoro_warn "systemd-resolved is not active; skipping --fast-dns"
+    local resolvconf_bin=""
+    if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet systemd-resolved 2>/dev/null; then
+        kokoro_network_fast_dns_write
+        systemctl restart systemd-resolved.service || kokoro_warn "failed to restart systemd-resolved"
+        if [[ -x "${KOKORO_NET_TUNE_HELPER}" ]]; then
+            "${KOKORO_NET_TUNE_HELPER}" >/dev/null 2>&1 || true
+        fi
+        kokoro_log "fast DNS configured (systemd-resolved): 1.1.1.1 / 1.0.0.1 (fallback 8.8.8.8)"
         return 0
     fi
-    kokoro_network_fast_dns_write
-    systemctl restart systemd-resolved.service || kokoro_warn "failed to restart systemd-resolved"
-    if [[ -x "${KOKORO_NET_TUNE_HELPER}" ]]; then
-        "${KOKORO_NET_TUNE_HELPER}" >/dev/null 2>&1 || true
+
+    if [[ -f "${KOKORO_OPENRESOLV_CONF}" ]] && resolvconf_bin="$(kokoro_network_find_resolvconf)"; then
+        kokoro_network_fast_dns_write_openresolv
+        "$resolvconf_bin" -u || kokoro_warn "failed to update resolvconf"
+        kokoro_log "fast DNS configured (openresolv): 1.1.1.1 / 1.0.0.1 / 8.8.8.8"
+        return 0
     fi
-    kokoro_log "fast DNS configured: 1.1.1.1 / 1.0.0.1 (fallback 8.8.8.8)"
+
+    if [[ -d "$(dirname "${KOKORO_RESOLVCONF_HEAD}")" ]] && resolvconf_bin="$(kokoro_network_find_resolvconf)"; then
+        kokoro_network_fast_dns_write_resolvconf_head
+        "$resolvconf_bin" -u || kokoro_warn "failed to update resolvconf"
+        kokoro_log "fast DNS configured (resolvconf): 1.1.1.1 / 1.0.0.1 / 8.8.8.8"
+        return 0
+    fi
+
+    kokoro_network_fast_dns_write_resolv_conf || return 0
+    kokoro_log "fast DNS configured (/etc/resolv.conf): 1.1.1.1 / 1.0.0.1 / 8.8.8.8"
 }
 
 kokoro_network_tune_apply() {
@@ -559,7 +684,7 @@ Checks and applies (persisted in /etc/sysctl.d/ and kokoro-network-tune.service)
   - TCP Fast Open (3), BBR/BBR2 + fq qdisc (limit 20000, flow_limit 1024)
   - RAM-tiered socket/TCP/UDP buffers (up to 64 MiB), tcp_notsent_lowat, MTU probing, and softirq/listen backlogs
   - Single-queue NIC RPS/RFS distribution and txqueuelen=4096
-  - Optional: --fast-dns configures systemd-resolved to use 1.1.1.1
+  - Optional: --fast-dns configures 1.1.1.1 via systemd-resolved, openresolv, resolvconf, or /etc/resolv.conf
 
 Usage:
   kokoro-xray tune [--fast-dns] [--no-restart]

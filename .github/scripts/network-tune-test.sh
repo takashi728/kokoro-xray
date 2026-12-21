@@ -109,16 +109,71 @@ test_nic_helper_and_unit() {
 }
 
 test_fast_dns_and_cli_dispatch() {
-    local tmp help_out
+    local tmp help_out rc_log count
     tmp="$(mktemp -d)"
     KOKORO_RESOLVED_DNS_CONF="${tmp}/99-kokoro-dns.conf"
     kokoro_network_fast_dns_write
     grep -Fxq 'DNS=1.1.1.1 1.0.0.1' "${KOKORO_RESOLVED_DNS_CONF}"
     grep -Fxq 'FallbackDNS=8.8.8.8 8.8.4.4' "${KOKORO_RESOLVED_DNS_CONF}"
 
+    # Stub inactive systemd-resolved and a fake resolvconf command.
+    rc_log="${tmp}/resolvconf.log"
+    mkdir -p "${tmp}/bin"
+    cat >"${tmp}/bin/resolvconf" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"${rc_log}"
+EOF
+    chmod +x "${tmp}/bin/resolvconf"
+    (
+        PATH="${tmp}/bin:${PATH}"
+        systemctl() { return 3; }
+        # 1. openresolv backend (idempotent, preserves existing config)
+        KOKORO_OPENRESOLV_CONF="${tmp}/resolvconf.conf"
+        KOKORO_RESOLVCONF_HEAD="${tmp}/missing/head"
+        KOKORO_RESOLV_CONF="${tmp}/resolv.conf"
+        KOKORO_FAST_DNS_MARKER="${tmp}/fast-dns.conf"
+        printf 'resolv_conf=/etc/resolv.conf\n' >"${KOKORO_OPENRESOLV_CONF}"
+        kokoro_network_fast_dns_apply >/dev/null
+        kokoro_network_fast_dns_apply >/dev/null
+        grep -Fxq 'resolv_conf=/etc/resolv.conf' "${KOKORO_OPENRESOLV_CONF}"
+        grep -Fxq 'name_servers="1.1.1.1 1.0.0.1 8.8.8.8"' "${KOKORO_OPENRESOLV_CONF}"
+        count="$(grep -c '^# BEGIN kokoro-xray fast-dns$' "${KOKORO_OPENRESOLV_CONF}")"
+        [[ "$count" -eq 1 ]]
+        [[ "$(wc -l <"${rc_log}" | tr -d ' ')" -eq 2 ]]
+        grep -Fxq -- '-u' "${rc_log}"
+
+        # 2. Debian resolvconf backend (idempotent)
+        : >"${rc_log}"
+        KOKORO_OPENRESOLV_CONF="${tmp}/missing-resolvconf.conf"
+        KOKORO_RESOLVCONF_HEAD="${tmp}/resolv.conf.d/head"
+        mkdir -p "$(dirname "${KOKORO_RESOLVCONF_HEAD}")"
+        printf '# base head\n' >"${KOKORO_RESOLVCONF_HEAD}"
+        kokoro_network_fast_dns_apply >/dev/null
+        kokoro_network_fast_dns_apply >/dev/null
+        grep -Fxq '# base head' "${KOKORO_RESOLVCONF_HEAD}"
+        grep -Fxq 'nameserver 1.1.1.1' "${KOKORO_RESOLVCONF_HEAD}"
+        grep -Fxq 'nameserver 1.0.0.1' "${KOKORO_RESOLVCONF_HEAD}"
+        grep -Fxq 'nameserver 8.8.8.8' "${KOKORO_RESOLVCONF_HEAD}"
+        count="$(grep -c '^# BEGIN kokoro-xray fast-dns$' "${KOKORO_RESOLVCONF_HEAD}")"
+        [[ "$count" -eq 1 ]]
+        [[ "$(wc -l <"${rc_log}" | tr -d ' ')" -eq 2 ]]
+
+        # 3. Plain /etc/resolv.conf fallback (preserves search/options)
+        KOKORO_RESOLVCONF_HEAD="${tmp}/missing2/head"
+        printf 'search example.internal\nnameserver 8.8.8.8\noptions edns0\n' >"${KOKORO_RESOLV_CONF}"
+        kokoro_network_fast_dns_apply >/dev/null
+        grep -Fxq 'nameserver 1.1.1.1' "${KOKORO_RESOLV_CONF}"
+        grep -Fxq 'nameserver 1.0.0.1' "${KOKORO_RESOLV_CONF}"
+        grep -Fxq 'nameserver 8.8.8.8' "${KOKORO_RESOLV_CONF}"
+        grep -Fxq 'search example.internal' "${KOKORO_RESOLV_CONF}"
+        grep -Fxq 'options edns0' "${KOKORO_RESOLV_CONF}"
+        [[ -f "${KOKORO_FAST_DNS_MARKER}" ]]
+    )
+
     help_out="$(HOME="$tmp" bash "${ROOT}/kokoro-xray.sh" tune --help)"
     grep -q -- '--fast-dns' <<<"$help_out"
     grep -q -- '--check' <<<"$help_out"
+    grep -q 'openresolv' <<<"$help_out"
     rm -rf "$tmp"
     echo "fast_dns_and_cli_dispatch OK"
 }
