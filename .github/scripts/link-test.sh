@@ -140,6 +140,78 @@ if command -v xray >/dev/null 2>&1; then
     printf '%s\n' "$hysteria_json" >"${HOME}/.kokoro-xray/client-hysteria.json"
     xray run -test -config "${HOME}/.kokoro-xray/client-hysteria.json"
 fi
+
+# Native Linux TUN mode export checks across profiles.
+if (kokoro_link_show --tun) >/dev/null 2>&1; then
+    echo "--tun without --json unexpectedly succeeded" >&2
+    exit 1
+fi
+
+check_tun_common() {
+    local json="$1" auto_dns="$2" label="$3"
+    printf '%s\n' "$json" | jq -e --argjson auto_dns "$auto_dns" '
+        .inbounds[0].tag == "tun-in"
+        and .inbounds[0].protocol == "tun"
+        and .inbounds[0].port == 0
+        and .inbounds[0].settings.name == "xray_tun"
+        and .inbounds[0].settings.mtu == 1500
+        and .inbounds[0].settings.gateway == ["172.19.0.1/30", "fdfe:dcba:9876::1/126"]
+        and .inbounds[0].settings.autoSystemRoutingTable == ["0.0.0.0/0", "::/0"]
+        and .inbounds[0].settings.autoOutboundsInterface == "auto"
+        and .inbounds[0].settings.autoSystemDnsToGateway == $auto_dns
+        and .inbounds[0].sniffing.enabled == true
+        and .inbounds[0].sniffing.routeOnly == true
+        and any(.inbounds[]; .tag == "socks-in")
+        and any(.inbounds[]; .tag == "http-in")
+        and any(.outbounds[]; .tag == "DIRECT" and .protocol == "freedom")
+        and any(.outbounds[]; .tag == "BLOCK" and .protocol == "blackhole")
+        and any(.outbounds[]; .tag == "dns-out" and .protocol == "dns")
+        and .routing.rules[0] == {type:"field", inboundTag:["tun-in"], port:53, outboundTag:"dns-out"}
+        and .routing.rules[1] == {type:"field", inboundTag:["tun-in"], ip:["geoip:private"], outboundTag:"DIRECT"}
+        and .routing.rules[2] == {type:"field", inboundTag:["tun-in"], domain:["geosite:private"], outboundTag:"DIRECT"}
+        and .dns.queryStrategy == "UseIP"
+        and .dns.servers[-1] == "https://1.1.1.1/dns-query"
+    ' >/dev/null || { echo "TUN common assertions failed for ${label}" >&2; exit 1; }
+    if command -v xray >/dev/null 2>&1; then
+        printf '%s\n' "$json" >"${HOME}/.kokoro-xray/client-tun-${label}.json"
+        xray run -test -config "${HOME}/.kokoro-xray/client-tun-${label}.json" >/dev/null
+    fi
+}
+
+reality_tun="$(kokoro_link_show --json reality --tun)"
+check_tun_common "$reality_tun" true reality
+printf '%s\n' "$reality_tun" | jq -e '.dns.servers == ["https://1.1.1.1/dns-query"]' >/dev/null
+
+tls_tun="$(kokoro_link_show --json tls --tun)"
+tls_tun_before="$(kokoro_link_show --tun --json tls)"
+[[ "$tls_tun" == "$tls_tun_before" ]]
+check_tun_common "$tls_tun" true tls
+printf '%s\n' "$tls_tun" | jq -e '
+    .dns.servers[0] == {address:"https+local://1.1.1.1/dns-query", domains:["full:cdn.example.com"], skipFallback:true}
+    and .dns.servers[1] == {address:"223.5.5.5", domains:["full:cdn.example.com"], skipFallback:true}
+' >/dev/null
+
+tls_tun_nodns="$(kokoro_link_show --json tls --tun-no-dns)"
+check_tun_common "$tls_tun_nodns" false tls-nodns
+
+hy2_tun="$(kokoro_link_show --json hysteria --tun)"
+check_tun_common "$hy2_tun" true hysteria
+printf '%s\n' "$hy2_tun" | jq -e '
+    .dns.servers[0].domains == ["full:hy2.example.com"]
+    and .dns.servers[1].domains == ["full:hy2.example.com"]
+' >/dev/null
+
+kokoro_cfg_set '.inbound.xhttp_split' 'true'
+split_tun="$(kokoro_link_show --json xhttp-split cdn-h2 reality=203.0.113.10 --tun)"
+check_tun_common "$split_tun" true xhttp-split
+printf '%s\n' "$split_tun" | jq -e '.dns.servers[0].domains == ["full:cdn.example.com"]' >/dev/null
+
+rr_tun="$(kokoro_link_show --tun --json round-robin --strategy roundRobin 203.0.113.10 cdn-h2 reality=203.0.113.10)"
+check_tun_common "$rr_tun" true round-robin
+printf '%s\n' "$rr_tun" | jq -e '
+    (.routing.balancers | length > 0)
+    and (.dns.servers[0].domains | sort) == ["full:cdn.example.com", "full:hy2.example.com"]
+' >/dev/null
 SCRIPT
 
 rm -rf "$tmp_home"

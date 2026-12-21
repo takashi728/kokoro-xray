@@ -125,10 +125,12 @@ kokoro-xray link
 | TLS Xray JSON | `kokoro-xray link --json tls` |
 | Hysteria2 Xray JSON（全ホップ範囲） | `kokoro-xray link --json hysteria` |
 | XHTTP split Xray JSON | `kokoro-xray link --json xhttp-split <UP> [DOWN]` |
+| Linux TUN モード付き JSON | 任意の `--json` に `--tun`（`systemd-resolved` なしは `--tun-no-dns`）を追加 |
 
 - `raw` は共有 URL では `type=tcp`、ネイティブ JSON では `network: "raw"` として出力されるにゃ。
 - `hysteria2://` URI には `mport`（v2rayN）と `port`/`mportHopInt`（Happ）が付くにゃ。
 - `KOKORO_PUBLIC_ADDRESS` を指定すると REALITY 出力の公開 IPv4 検出を上書きできるにゃ。
+- **v2rayN デスクトップ (Linux) での TUN モード**: `--tun` 付き JSON を **Custom** Xray 設定としてインポートし、v2rayN 側の TUN スイッチは **OFF** のまま、Xray に TUN 権限（root/sudo または `CAP_NET_ADMIN`）を与えて起動するにゃ。`systemd-resolved` がない環境では `--tun-no-dns` を使ってねにゃ。
 
 ## カスタム送信プロキシ
 
@@ -169,7 +171,7 @@ sudo kokoro-xray apply
 | `exit [--keep-secrets]` | エグジットノードをインストールまたは更新 |
 | `apply` | 設定をレンダリング、検証し、サービスをリロード |
 | `pair` | エッジ/エグジット間の WireGuard ピア情報を交換 |
-| `link [--json tls\|reality\|hysteria\|xhttp-split]` | 共有リンクまたは Xray JSON を出力 |
+| `link [--json tls\|reality\|hysteria\|xhttp-split] [--tun]` | 共有リンクまたは Xray JSON を出力 |
 | `xhttp-split on\|off\|domain NAME` | XHTTP split の切替・split ドメイン設定 |
 | `outbound-proxy` | カスタム送信プロキシの追加・編集・削除 |
 | `status` | サービスと設定のステータスを表示 |

@@ -583,27 +583,96 @@ kokoro_link_qr() {
     echo ""
 }
 
+kokoro_link_apply_tun() {
+    local auto_dns="${1:-true}"
+    [[ "$auto_dns" == "true" || "$auto_dns" == "false" ]] ||
+        kokoro_die "invalid auto_dns flag: $auto_dns"
+    jq --argjson auto_dns "$auto_dns" '
+      def is_ip:
+        test("^[0-9]+(\\.[0-9]+){3}$") or contains(":");
+      ([
+        (.outbounds[]? | .settings.vnext[]?.address),
+        (.outbounds[]? | .settings.address),
+        (.outbounds[]? | .streamSettings.xhttpSettings.downloadSettings.address)
+      ] | map(select(type == "string" and length > 0 and (is_ip | not)) | ascii_downcase) | unique) as $server_domains
+      | ($server_domains | map("full:" + .)) as $full_domains
+      | .inbounds = [
+          {
+            tag: "tun-in",
+            port: 0,
+            protocol: "tun",
+            settings: {
+              name: "xray_tun",
+              mtu: 1500,
+              gateway: ["172.19.0.1/30", "fdfe:dcba:9876::1/126"],
+              autoSystemRoutingTable: ["0.0.0.0/0", "::/0"],
+              autoOutboundsInterface: "auto",
+              autoSystemDnsToGateway: $auto_dns
+            },
+            sniffing: {
+              enabled: true,
+              destOverride: ["http", "tls", "quic"],
+              routeOnly: true
+            }
+          }
+        ] + (.inbounds // [])
+      | .outbounds = (.outbounds // [])
+        + (if any(.outbounds[]?; .tag == "DIRECT") then [] else [{tag: "DIRECT", protocol: "freedom"}] end)
+        + (if any(.outbounds[]?; .tag == "BLOCK") then [] else [{tag: "BLOCK", protocol: "blackhole"}] end)
+        + (if any(.outbounds[]?; .tag == "dns-out") then [] else [{tag: "dns-out", protocol: "dns"}] end)
+      | .dns = {
+          servers: (
+            (if ($full_domains | length) > 0 then [
+              {address: "https+local://1.1.1.1/dns-query", domains: $full_domains, skipFallback: true},
+              {address: "223.5.5.5", domains: $full_domains, skipFallback: true}
+            ] else [] end)
+            + ["https://1.1.1.1/dns-query"]
+          ),
+          queryStrategy: "UseIP"
+        }
+      | .routing.rules = [
+          {type: "field", inboundTag: ["tun-in"], port: 53, outboundTag: "dns-out"},
+          {type: "field", inboundTag: ["tun-in"], ip: ["geoip:private"], outboundTag: "DIRECT"},
+          {type: "field", inboundTag: ["tun-in"], domain: ["geosite:private"], outboundTag: "DIRECT"}
+        ] + (.routing.rules // [])
+    '
+}
+
 kokoro_link_show() {
-    local show_qr=false json_profile=""
+    local show_qr=false json_profile="" tun_mode=false tun_auto_dns=true profile_json=""
+    local -a json_args=()
     local reality_url tls_url hysteria_url
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --qr) show_qr=true; shift ;;
+            --tun) tun_mode=true; tun_auto_dns=true; shift ;;
+            --tun-no-dns) tun_mode=true; tun_auto_dns=false; shift ;;
             --json)
                 case "${2:-}" in
-                    xhttp-split) shift 2; kokoro_link_xhttp_split_json "$@"; return $? ;;
-                    round-robin) shift 2; kokoro_link_round_robin_json "$@"; return $? ;;
+                    xhttp-split|round-robin)
+                        json_profile="$2"
+                        shift 2
+                        while [[ $# -gt 0 ]]; do
+                            case "$1" in
+                                --tun) tun_mode=true; tun_auto_dns=true; shift ;;
+                                --tun-no-dns) tun_mode=true; tun_auto_dns=false; shift ;;
+                                *) json_args+=("$1"); shift ;;
+                            esac
+                        done
+                        ;;
+                    *)
+                        if [[ $# -ge 2 && "${2:-}" != -* ]]; then
+                            [[ "$2" == "tls" || "$2" == "reality" || "$2" == "hysteria" ]] ||
+                                kokoro_die "unknown JSON profile: $2 (expected tls, reality, or hysteria)"
+                            json_profile="$2"
+                            shift 2
+                        else
+                            json_profile="tls"
+                            shift
+                        fi
+                        ;;
                 esac
-                if [[ $# -ge 2 && "${2:-}" != -* ]]; then
-                    [[ "$2" == "tls" || "$2" == "reality" || "$2" == "hysteria" ]] ||
-                        kokoro_die "unknown JSON profile: $2 (expected tls, reality, or hysteria)"
-                    json_profile="$2"
-                    shift 2
-                else
-                    json_profile="tls"
-                    shift
-                fi
                 ;;
             -h|--help)
                 cat <<'EOF'
@@ -612,14 +681,16 @@ kokoro-xray link — proxy share URLs
 Usage:
   kokoro-xray link
   kokoro-xray link --qr
-  kokoro-xray link --json [tls|reality|hysteria]
-  kokoro-xray link --json xhttp-split UP [DOWN]
-  kokoro-xray link --json round-robin [--strategy leastPing|roundRobin] DIRECT_IP UP DOWN
+  kokoro-xray link --json [tls|reality|hysteria] [--tun|--tun-no-dns]
+  kokoro-xray link --json xhttp-split UP [DOWN] [--tun|--tun-no-dns]
+  kokoro-xray link --json round-robin [--strategy leastPing|roundRobin] DIRECT_IP UP DOWN [--tun|--tun-no-dns]
 
 Options:
   --qr                    Print terminal QR codes (requires qrencode)
   --json [tls|reality|hysteria]
                           Print a full Xray client JSON profile
+  --tun                   Add native Linux TUN inbound + DNS rules to JSON export
+  --tun-no-dns            Same as --tun with autoSystemDnsToGateway=false
   UP / DOWN               reality=IP, direct-h2=IP, cdn-h2[=IP], or cdn-h3[=IP]
   DIRECT_IP               IPv4 or unbracketed IPv6 for the standalone direct H2 path
 EOF
@@ -629,23 +700,39 @@ EOF
         esac
     done
 
+    if [[ "$tun_mode" == "true" && -z "$json_profile" ]]; then
+        kokoro_die "--tun requires --json"
+    fi
+
     case "$json_profile" in
+        xhttp-split)
+            profile_json="$(kokoro_link_xhttp_split_json "${json_args[@]}")" || return $?
+            ;;
+        round-robin)
+            profile_json="$(kokoro_link_round_robin_json "${json_args[@]}")" || return $?
+            ;;
         tls)
-            kokoro_link_tls_json ||
+            profile_json="$(kokoro_link_tls_json)" ||
                 kokoro_die "tls profile is unavailable for current mode"
-            return 0
             ;;
         reality)
-            kokoro_link_reality_json ||
+            profile_json="$(kokoro_link_reality_json)" ||
                 kokoro_die "reality profile is unavailable for current mode"
-            return 0
             ;;
         hysteria)
-            kokoro_link_hysteria_json ||
+            profile_json="$(kokoro_link_hysteria_json)" ||
                 kokoro_die "hysteria profile is unavailable"
-            return 0
             ;;
     esac
+
+    if [[ -n "$json_profile" ]]; then
+        if [[ "$tun_mode" == "true" ]]; then
+            printf '%s\n' "$profile_json" | kokoro_link_apply_tun "$tun_auto_dns"
+        else
+            printf '%s\n' "$profile_json"
+        fi
+        return 0
+    fi
 
     reality_url="$(kokoro_link_reality_url)"
     tls_url="$(kokoro_link_tls_url)"

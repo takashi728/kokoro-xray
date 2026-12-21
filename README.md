@@ -130,10 +130,12 @@ Toggling encryption invalidates old client profiles; re-export links/JSON afterw
 | TLS Xray JSON | `kokoro-xray link --json tls` |
 | Hysteria2 Xray JSON (full hop range) | `kokoro-xray link --json hysteria` |
 | XHTTP split Xray JSON | `kokoro-xray link --json xhttp-split <UP> [DOWN]` |
+| Any JSON profile with Linux TUN mode | Add `--tun` (or `--tun-no-dns` without `systemd-resolved`) |
 
 - `raw` exports as `type=tcp` in share URLs and `network: "raw"` in native Xray JSON.
 - `hysteria2://` share URIs include `mport` (v2rayN) and `port`/`mportHopInt` (Happ).
 - Set `KOKORO_PUBLIC_ADDRESS` to override public IPv4 detection in exported REALITY profiles.
+- **v2rayN desktop (Linux) TUN mode**: Import the `--tun` JSON as a **Custom** Xray config, keep v2rayN's built-in TUN toggle **off**, and run Xray with Linux TUN privileges (root/sudo or `CAP_NET_ADMIN`). Use `--tun-no-dns` on hosts without `systemd-resolved`.
 
 ## Custom Outbound Proxy
 
@@ -176,7 +178,7 @@ Use `KOKORO_PUBLIC_ADDRESS` to override public IPv4 detection.
 | `exit [--keep-secrets]` | Install or update exit node |
 | `apply` | Render, validate, and reload services |
 | `pair` | Exchange edge/exit WireGuard peer info |
-| `link [--json tls\|reality\|hysteria\|xhttp-split]` | Print share links or Xray JSON profile |
+| `link [--json tls\|reality\|hysteria\|xhttp-split] [--tun]` | Print share links or Xray JSON profile |
 | `xhttp-split on\|off\|domain NAME` | Toggle XHTTP split mode or set split domain |
 | `outbound-proxy` | Add, edit, or remove custom outbound proxy |
 | `status` | Show service and config status |
