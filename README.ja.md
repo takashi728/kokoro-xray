@@ -28,11 +28,11 @@ Xray のエッジ/エグジット構築用の小さなシェルマネージャ�
 ## インストール
 
 レビュー済みのインストーラーコミットは
-`401b88777f7527e37bf29a139ccbc31fdb7cf717` にゃ。この不変リビジョンから
+`b1a4bf0c922f5e5d90b708898bbb71051cbb50da` にゃ。この不変リビジョンから
 ブートストラップを取得し、同じ SHA をブートストラップに渡すにゃ:
 
 ```bash
-commit=401b88777f7527e37bf29a139ccbc31fdb7cf717
+commit=b1a4bf0c922f5e5d90b708898bbb71051cbb50da
 curl -fsSL "https://raw.githubusercontent.com/takashi728/kokoro-xray/${commit}/install.sh" \
     -o /tmp/kokoro-install.sh
 sudo env KOKORO_REPO_COMMIT="$commit" bash /tmp/kokoro-install.sh

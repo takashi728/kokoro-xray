@@ -29,11 +29,11 @@ The scripts keep state in JSON, render configs with `jq`, validate before reload
 ## Install
 
 The reviewed installer commit is
-`401b88777f7527e37bf29a139ccbc31fdb7cf717`. Download the bootstrap from that
+`b1a4bf0c922f5e5d90b708898bbb71051cbb50da`. Download the bootstrap from that
 immutable revision and pass the same SHA to it:
 
 ```bash
-commit=401b88777f7527e37bf29a139ccbc31fdb7cf717
+commit=b1a4bf0c922f5e5d90b708898bbb71051cbb50da
 curl -fsSL "https://raw.githubusercontent.com/takashi728/kokoro-xray/${commit}/install.sh" \
     -o /tmp/kokoro-install.sh
 sudo env KOKORO_REPO_COMMIT="$commit" bash /tmp/kokoro-install.sh
