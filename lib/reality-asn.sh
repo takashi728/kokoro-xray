@@ -60,10 +60,36 @@ kokoro_reality_lookup_asns() {
     printf '%s\n' "$response"
 }
 
+kokoro_reality_is_cdn_asn() {
+    local asns="$1" asn
+    local -a list
+    IFS=, read -ra list <<<"$asns"
+    for asn in "${list[@]}"; do
+        case "$asn" in
+            13335|209242|14789|395747|\
+            54113|\
+            20940|16625|12222|35994|32787|23454|23455|31107|31108|31109|31110|21342|\
+            15133|22822|\
+            19551|\
+            30148|\
+            33438|20446|\
+            200325|\
+            199524|\
+            60068|\
+            45102|132203|37963|55990|24429)
+                return 0
+                ;;
+        esac
+    done
+    return 1
+}
+
 kokoro_reality_network_init() {
-    local ip asns
+    local ip asns server_ips v6_list v6 explicit=false
     ip="${KOKORO_PUBLIC_ADDRESS:-}"
-    if [[ -z "$ip" ]]; then
+    if [[ -n "$ip" ]]; then
+        explicit=true
+    else
         ip="$(curl -4 -fsS --connect-timeout 3 --max-time 8 https://api.ipify.org)" || {
             kokoro_warn "cannot detect public IPv4; set KOKORO_PUBLIC_ADDRESS to this VPS's public IP"
             return 1
@@ -73,34 +99,81 @@ kokoro_reality_network_init() {
         kokoro_warn "REALITY ASN checks require a literal public IP: $ip"
         return 1
     }
-    asns="$(kokoro_reality_lookup_asns "$ip")" || {
-        kokoro_warn "cannot establish announcing ASN for $ip; target selection stopped"
-        return 1
-    }
-    export KOKORO_REALITY_SERVER_IP="$ip" KOKORO_REALITY_SERVER_ASNS="$asns"
+    server_ips="$ip"
+    if [[ "$explicit" == "false" ]] && command -v ip >/dev/null 2>&1; then
+        v6_list="$(ip -j -6 address show scope global 2>/dev/null | jq -r '
+            .[].addr_info[] | select(.tentative != true and .dadfailed != true) | .local
+        ' 2>/dev/null || true)"
+        while IFS= read -r v6; do
+            [[ -n "$v6" ]] || continue
+            kokoro_reality_ip_literal "$v6" || continue
+            [[ ",${server_ips}," == *",${v6},"* ]] || server_ips+=",${v6}"
+        done <<<"$v6_list"
+    fi
+    export KOKORO_REALITY_SERVER_IP="$ip" KOKORO_REALITY_SERVER_IPS="$server_ips"
+    if asns="$(kokoro_reality_lookup_asns "$ip")"; then
+        export KOKORO_REALITY_SERVER_ASNS="$asns"
+    else
+        kokoro_warn "cannot establish announcing ASN for $ip; falling back to closest non-CDN targets"
+        export KOKORO_REALITY_SERVER_ASNS=""
+    fi
 }
 
-kokoro_reality_target_ip() {
-    local host="$1" ips ip asns asn selected=""
-    [[ -n "${KOKORO_REALITY_SERVER_ASNS:-}" ]] || return 1
+kokoro_reality_classify_target() {
+    local host="$1" ips ip asns asn selected="" all_same_asn=true has_cdn_asn=false
+    local server_ips="${KOKORO_REALITY_SERVER_IPS:-${KOKORO_REALITY_SERVER_IP:-}}"
     ips="$(timeout "${KOKORO_REALITY_SCAN_TIMEOUT:-8}" getent ahosts "$host" |
         awk '{print $1}' | sort -u)"
-    [[ -n "$ips" ]] || return 1
+    [[ -n "$ips" ]] || {
+        printf 'dns-fail\n'
+        return 1
+    }
+    [[ -n "${KOKORO_REALITY_SERVER_ASNS:-}" ]] || all_same_asn=false
     while IFS= read -r ip; do
-        kokoro_reality_ip_literal "$ip" || return 1
-        [[ "$ip" != "$KOKORO_REALITY_SERVER_IP" ]] || return 1
-        asns="$(kokoro_reality_lookup_asns "$ip")" || return 1
-        local -a origins
-        IFS=, read -ra origins <<<"$asns"
-        for asn in "${origins[@]}"; do
-            [[ ",${KOKORO_REALITY_SERVER_ASNS}," == *",${asn},"* ]] || return 1
-        done
+        kokoro_reality_ip_literal "$ip" || {
+            printf 'dns-fail\n'
+            return 1
+        }
+        if [[ -n "$server_ips" && ",${server_ips}," == *",${ip},"* ]]; then
+            printf 'self-ip\t%s\n' "$ip"
+            return 2
+        fi
         # Prefer IPv4, matching the default client address family.
         if [[ -z "$selected" || ( "$selected" == *:* && "$ip" != *:* ) ]]; then
             selected="$ip"
         fi
+        if asns="$(kokoro_reality_lookup_asns "$ip")"; then
+            if kokoro_reality_is_cdn_asn "$asns"; then
+                has_cdn_asn=true
+            fi
+            if [[ "$all_same_asn" == "true" ]]; then
+                local -a origins
+                IFS=, read -ra origins <<<"$asns"
+                for asn in "${origins[@]}"; do
+                    [[ ",${KOKORO_REALITY_SERVER_ASNS}," == *",${asn},"* ]] || all_same_asn=false
+                done
+            fi
+        else
+            all_same_asn=false
+        fi
     done <<<"$ips"
-    printf '%s\n' "$selected"
+    if [[ -n "${KOKORO_REALITY_SERVER_ASNS:-}" && "$all_same_asn" == "true" ]]; then
+        printf 'same-asn\t%s\n' "$selected"
+        return 0
+    fi
+    if [[ "$has_cdn_asn" == "true" ]]; then
+        printf 'cdn-asn\t%s\n' "$selected"
+        return 3
+    fi
+    printf 'non-cdn\t%s\n' "$selected"
+    return 0
+}
+
+kokoro_reality_target_ip() {
+    local result
+    result="$(kokoro_reality_classify_target "$1")" || return 1
+    [[ "$result" == same-asn$'\t'* ]] || return 1
+    printf '%s\n' "${result#*$'\t'}"
 }
 
 kokoro_reality_provider_hosts() {

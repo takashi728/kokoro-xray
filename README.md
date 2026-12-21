@@ -1,32 +1,26 @@
 # kokoro-xray
 
-Small shell manager for Xray edge/exit deployments.
-
-The scripts keep state in JSON, render configs with `jq`, validate before reload, and avoid large framework dependencies.
+Lightweight shell manager for Xray edge/exit deployments on Debian and Ubuntu. Stores state in JSON, renders configs with `jq`, and validates before reloading services.
 
 [English](README.md) | [日本語 (猫娘)](README.ja.md)
 
-## Supported Modes
+## Features
 
-- Edge single-node: VLESS XHTTP or RAW/Vision, with REALITY, TLS, or both
-- Optional Hysteria2 edge inbound with port hopping and Salamander obfuscation
-- Edge + exit: edge forwards traffic to an exit over WireGuard
-- TLS edge: Caddy handles ACME and HTTPS routing
-- RAW TLS edge: Caddy passes TLS through to Xray; PrivateBin in Podman serves web fallback
-- REALITY edge: Xray serves public `:443` directly
+- **Edge single-node**: VLESS `raw` (Vision) or `xhttp`, over `reality`, `tls`, or `both`
+- **XHTTP split & round-robin**: Separate upload/download legs and multi-path client balancing ([docs/xhttp-split.md](docs/xhttp-split.md), [docs/xhttp-round-robin.md](docs/xhttp-round-robin.md))
+- **Hysteria2**: Optional parallel UDP inbound with port hopping and Salamander obfuscation
+- **Edge + exit**: WireGuard tunnel between edge and exit, with optional Tor routing on the exit
+- **Custom outbound proxy**: Optional authenticated SOCKS5 or HTTP CONNECT routing by domain, `geosite:`, `geoip:`, or preset
 
 ## Requirements
 
-- Debian or Ubuntu
-- Root access
-- `443/tcp` open on edge nodes
-- `80/tcp` open on TLS edge nodes for ACME
-- Hysteria2 UDP ports open when enabled, default `443,20000-20020/udp`
-- A direct, DNS-only domain for Hysteria2 certificate issuance
-- Exit node UDP port open when using edge + exit, default `51820/udp`
-- Xray-core `v26.11.9` or newer for Hysteria2
+- Debian or Ubuntu with root access
+- Open `443/tcp` on edge nodes (`80/tcp` as well when TLS ACME is enabled)
+- Open Hysteria2 UDP ports when enabled (default `443,20000-20020/udp`) with a DNS-only domain
+- Open exit UDP port for edge + exit (default `51820/udp`)
+- Xray-core `v26.11.9` or newer
 
-## Install
+## Install & Update
 
 The reviewed installer commit is
 `b1a4bf0c922f5e5d90b708898bbb71051cbb50da`. Download the bootstrap from that
@@ -39,54 +33,24 @@ curl -fsSL "https://raw.githubusercontent.com/takashi728/kokoro-xray/${commit}/i
 sudo env KOKORO_REPO_COMMIT="$commit" bash /tmp/kokoro-install.sh
 ```
 
-The installer verifies the staged repository is exactly that commit before
-replacing the live installation. A mismatch aborts before activation.
+The installer verifies the staged repository matches `$commit` before activating `/opt/kokoro-xray`. Re-running it updates `/opt/kokoro-xray` while preserving `~/.kokoro-xray`.
 
-Set up an edge:
-
-```bash
-sudo kokoro-xray edge
-```
-
-Set up an exit:
-
-```bash
-sudo kokoro-xray exit
-```
-
-During interactive edge or exit setup, enable the optional outbound proxy and
-enter `preset:ecommerce`, `preset:ai`, or both at the destinations prompt.
-On an existing node, update first, then run `sudo kokoro-xray outbound-proxy`
-and `sudo kokoro-xray apply`. See [Custom Outbound Proxy](#custom-outbound-proxy)
-for preset contents and client export instructions.
-
-## Update
-
-Run the pinned installer from **Install** to update. It keeps your settings
-and secrets, but replaces `/opt/kokoro-xray`. Back up any local patches first.
-
-For client JSON changes, just export again. To regenerate and reload server
-configs, run:
+Apply config changes and reload services:
 
 ```bash
 sudo kokoro-xray apply
 ```
 
-Clean reinstall removes `/opt/kokoro-xray` and keeps `~/.kokoro-xray`:
+Clean reinstall (replaces `/opt/kokoro-xray`, keeps `~/.kokoro-xray`):
 
 ```bash
 sudo kokoro-xray reinstall
 sudo kokoro-xray apply
 ```
 
-Installations created before commit pinning have no
-`~/.kokoro-xray/installed-commit`. Rerun the pinned bootstrap once before using
-`reinstall`; the bootstrap records the trusted revision without changing node
-state.
+## Quick Start
 
-## Basic Flow
-
-Single edge:
+### Single edge
 
 ```bash
 sudo kokoro-xray edge
@@ -95,7 +59,7 @@ kokoro-xray link
 kokoro-xray status
 ```
 
-Edge + exit:
+### Edge + exit
 
 ```bash
 # On exit
@@ -106,136 +70,103 @@ sudo kokoro-xray edge
 sudo kokoro-xray pair
 sudo kokoro-xray apply
 
-# Back on exit, paste edge peer info when prompted
+# Back on exit, paste edge peer info
 sudo kokoro-xray pair
 sudo kokoro-xray apply
 ```
 
-## Client Output
+## Transports & Protocols
 
-Standard share links:
+### RAW / Vision (`raw`)
+
+Default transport for new edge installs (`raw` + `reality`). Server uses `xtls-rprx-vision`; exported clients use `xtls-rprx-vision-udp443` to carry UDP/443 (QUIC).
+
+- **`raw` + `reality`**: Xray listens directly on `:443` (or `:8443` behind Caddy L4 when combined with TLS or Hysteria2).
+- **`raw` + `tls`**: Requires a DNS-only domain (A, AAAA, or both) pointing directly to the VPS. Uses `decryption: "none"` because Xray disallows VLESS payload encryption with protocol fallbacks.
+- **`raw` + `both`**: Caddy L4 routes the REALITY SNI to `127.0.0.1:8443` and the direct TLS SNI to `127.0.0.1:8444`.
+
+For `raw` + `tls`, unauthenticated HTTPS requests fall back through Caddy (`127.0.0.1:8080`) to a sandboxed, ephemeral PrivateBin container (`127.0.0.1:8081`, Podman, loopback-only). Caddy manages the Let's Encrypt HTTP-01 certificate and a systemd watcher restarts Xray on renewal.
+
+### XHTTP (`xhttp`)
+
+Choose `xhttp` during setup to support CDN proxying and split upload/download legs.
+
+**Cloudflare setup:**
+
+1. Create a **DNS-only** record pointing to your VPS.
+2. Run `sudo kokoro-xray edge`, select `xhttp` and `tls`, enter the hostname, and verify HTTPS works.
+3. Enable **Proxied** (orange cloud) with **Full (strict)** SSL/TLS. Add a **Bypass cache** rule for the hostname or XHTTP path only if another rule forces caching.
+
+For split upload/download (`xhttp-split`) and multi-path client balancing, see [docs/xhttp-split.md](docs/xhttp-split.md) and [docs/xhttp-round-robin.md](docs/xhttp-round-robin.md).
+
+### Hysteria2
+
+Enable during `sudo kokoro-xray edge`. Runs alongside VLESS using:
+
+- Let's Encrypt certificate managed by Caddy (with automatic Xray restart on renewal)
+- UDP port hopping across `443,20000-20020` (single listener on the first port; `kokoro-hysteria-hop.service` redirects the remaining ports via NAT)
+- Salamander obfuscation, aggressive BBR, and HTTP/3 masquerade proxying
+- DNS-only domain (ordinary HTTP CDN proxies do not carry Hysteria2 UDP)
+
+While Hysteria2 is enabled, Caddy disables its own HTTP/3 listener so Xray owns UDP `443`.
+
+### VLESS Encryption
+
+New edge installs enable Xray-core VLESS Encryption (`xray vlessenc`, X25519-authenticated with post-quantum ephemeral key exchange). Existing nodes can toggle it at any time:
 
 ```bash
+sudo kokoro-xray vless-encryption on
 kokoro-xray link
 ```
 
-The selected transport is included in both URLs and JSON exports. RAW uses
-`type=tcp` in share URLs and `network: "raw"` in native Xray JSON.
+Toggling encryption invalidates old client profiles; re-export links/JSON afterward.
 
-## RAW/Vision Performance Mode
+## Client Export
 
-Fresh interactive edge setup defaults to `raw` transport and `reality` mode
-for domain-free direct operation. This is the CN performance preset, not a
-guarantee about speed or censorship resistance on a particular network.
-Existing state defaults to `xhttp` when migrated; it is never silently switched.
-Choose `xhttp` to retain HTTP/CDN transport.
+| Profile | Command |
+| --- | --- |
+| Share URLs (QR with `--qr` in menu) | `kokoro-xray link` |
+| REALITY Xray JSON | `kokoro-xray link --json reality` |
+| TLS Xray JSON | `kokoro-xray link --json tls` |
+| Hysteria2 Xray JSON (full hop range) | `kokoro-xray link --json hysteria` |
+| XHTTP split Xray JSON | `kokoro-xray link --json xhttp-split <UP> [DOWN]` |
 
-RAW uses `xtls-rprx-vision` on the server and
-`xtls-rprx-vision-udp443` on the exported client. The latter permits proxied
-UDP/443 instead of forcing QUIC traffic onto TCP. `xtls-rprx-udp443` is not a
-valid Xray flow. RAW REALITY retains the existing VLESS payload encryption
-setting. **RAW TLS with fallback must use VLESS `decryption: "none"`**: Xray
-rejects protocol fallbacks combined with VLESS payload encryption. Its matching
-client export uses `encryption: "none"`; TLS and Vision remain enabled. This
-exception does not disable payload encryption on REALITY or XHTTP profiles.
+- `raw` exports as `type=tcp` in share URLs and `network: "raw"` in native Xray JSON.
+- `hysteria2://` share URIs include `mport` (v2rayN) and `port`/`mportHopInt` (Happ).
+- Set `KOKORO_PUBLIC_ADDRESS` to override public IPv4 detection in exported REALITY profiles.
 
-- `raw` + `reality`: Xray listens directly on TCP/443 unless both mode or HY2
-  requires Caddy routing. The standard REALITY target scan still applies.
-- `raw` + `tls`: requires a direct domain in `.inbound.tls.domain`, DNS-only
-  and pointing to this VPS. A, AAAA, or both are supported. All returned
-  addresses must point to this VPS. Ordinary HTTP CDN proxying cannot carry RAW/Vision.
-- `raw` + `both`: Caddy routes REALITY SNI to Xray loopback TCP/8443 and the
-  direct TLS SNI to loopback TCP/8444. Xray terminates RAW TLS itself; Caddy
-  does not terminate the Vision transport.
+## Custom Outbound Proxy
 
-For RAW TLS, Caddy obtains the public certificate via HTTP-01 on TCP/80.
-Certificate files remain root-owned inside Caddy's certificate directory, and
-a systemd watcher restarts Xray after renewal. Certificate bootstrapping
-restores the previous Caddy configuration before the regular apply transaction.
-
-To run RAW TLS Vision and Hysteria2 on one VPS, select `raw` and `tls`
-during edge setup, then answer yes at the Hysteria2 prompt. Provide DNS-only
-hostnames for both services. Allow TCP 80 and 443 and the configured HY2 UDP
-ports through the provider firewall. Use `kokoro-xray link --json tls` for
-Vision and `kokoro-xray link --json hysteria` for HY2.
-
-RAW TLS browser traffic follows this path:
-
-```text
-Browser HTTPS / HTTP/2
-  Caddy L4 :443 -> Xray RAW TLS :8444 -> Caddy h1/h2c 127.0.0.1:8080
-    -> PrivateBin 127.0.0.1:8081 (Podman)
-```
-
-PrivateBin is a real encrypted-paste application, not a generated static page.
-The filesystem-only official image is pinned by multi-architecture manifest
-digest in `lib/fallback.sh`. Podman is installed only for RAW TLS. The container
-has no runtime socket or host data mounted, runs non-root with capabilities
-dropped, and uses a read-only root filesystem. It is limited to half a CPU,
-192 MiB RAM, 64 processes, and 16 MiB temporary paste storage. Uploads and
-comments are disabled; text pastes are limited to 64 KiB, expire within a day,
-and have a 60-second creation interval. Pastes disappear on container restart.
-These defaults are for a small fallback service, not durable paste hosting.
-The internal ports bind only to loopback and are not opened in UFW.
-
-REALITY unauthenticated traffic still reaches its selected remote certificate
-target. A local PrivateBin instance cannot substitute that target while keeping
-the borrowed-certificate behavior. A common web app can also be fingerprinted;
-it is not proof that a proxy is undetectable.
-
-Use `kokoro-xray link --json reality` or `--json tls` as before. Switching a
-transport requires refreshing client profiles.
-
-OpenWrt TPROXY client deployment is a separate next step. This installer still
-targets Debian/Ubuntu systemd hosts and does not configure router firewall rules.
-
-## Client Profiles
-
-Hysteria2 output uses a `hysteria2://` URI on the first configured UDP port
-with standard Salamander obfuscation. It includes the `mport` parameter used by
-v2rayN and the `port`/`mportHopInt` parameters used by Happ, without placing a
-port range in the hostname. Its domain must point directly to the VPS.
-Cloudflare's ordinary CDN proxy does not carry Hysteria2 UDP traffic.
-It may be the same direct domain used by TLS XHTTP; Caddy keeps those TCP and
-UDP services on their separate paths and protocols.
-
-Use the Xray JSON export when the client supports JSON import and should use
-the full UDP hopping range:
+Configure an optional authenticated SOCKS5 or HTTP CONNECT proxy during setup or anytime via:
 
 ```bash
-kokoro-xray link --json hysteria
+sudo kokoro-xray outbound-proxy
+sudo kokoro-xray apply
 ```
 
-### TLS XHTTP with Cloudflare
+Accepts comma-separated hostnames, `geosite:` lists, `geoip:` lists, or built-in presets:
 
-1. Start with a **DNS-only** record pointing to your VPS.
-2. Run `sudo kokoro-xray edge`. Choose `xhttp`, then `tls`. Enter the hostname
-   and check that HTTPS works before continuing.
-3. Turn on **Proxied** (orange cloud) and use **Full (strict)** SSL/TLS.
+- `preset:ecommerce`: TikTok (incl. TikTok Shop), YouTube, Instagram, Shopify
+- `preset:ai`: OpenAI/ChatGPT, Anthropic/Claude, DeepSeek, Google Gemini, Perplexity
 
-Leave caching at its defaults. Add **Bypass cache** for this hostname or
-XHTTP path only if another rule forces caching. Make sure the bypass wins.
+Matching TCP traffic routes through the custom proxy; matching UDP traffic is blocked. Credentials stay in `secrets.json` and are excluded from client exports. After enabling a preset on an edge node, re-export client JSON so client rules route those domains into the tunnel.
 
-Export the client JSON:
+## REALITY Target Scan
 
 ```bash
-kokoro-xray link --json tls
+kokoro-xray reality scan
+kokoro-xray reality scan --domains github.com,www.wikipedia.org
+kokoro-xray reality scan --apply
+sudo kokoro-xray apply
 ```
 
-Import the full JSON with Xray-core `v26.11.9`. It uses Base62 session IDs
-for XHTTP. Your VLESS user UUID stays the same.
+The scanner resolves candidates from curated seeds (`data/reality-seeds.txt`), VPS PTR suffixes, the current SNI, and `--domains` / `--file`.
 
-### REALITY client JSON
+1. **Same-ASN preferred**: Queries RIPEstat for BGP origin ASNs. If one or more verified candidates share the VPS's announcing ASN, selection uses only the same-ASN pool (ranked by TLS handshake latency, then score).
+2. **Closest non-CDN fallback**: If the VPS's ASN cannot be determined or no candidate shares it, selection automatically falls back to verified non-CDN candidates, picking randomly among the lowest-latency targets.
+3. **Validation & rejections**: Every target must pass TLS 1.3, ALPN `h2`, certificate SAN verification, and redirect checks. The scanner rejects Apple/iCloud/Microsoft names, `.cn`/`.ru`/`.ir` TLDs, known CDN ASNs and CDN response headers, and any domain resolving to the VPS's own IP (`self-ip`).
 
-Export the REALITY profile for your selected transport:
-
-```bash
-kokoro-xray link --json reality
-```
-
-The REALITY JSON profile uses the server's public IPv4 address, the configured
-REALITY SNI, public key, short ID, and either RAW/Vision flow or XHTTP path
-settings. Set `KOKORO_PUBLIC_ADDRESS` to override public-address detection.
+Use `KOKORO_PUBLIC_ADDRESS` to override public IPv4 detection.
 
 ## Commands
 
@@ -244,162 +175,35 @@ settings. Set `KOKORO_PUBLIC_ADDRESS` to override public-address detection.
 | `edge [--keep-secrets]` | Install or update edge node |
 | `exit [--keep-secrets]` | Install or update exit node |
 | `apply` | Render, validate, and reload services |
-| `outbound-proxy` | Add, edit, or remove an outbound proxy without repeating setup |
 | `pair` | Exchange edge/exit WireGuard peer info |
-| `link [--json tls\|reality\|hysteria]` | Print client links or an Xray JSON profile |
+| `link [--json tls\|reality\|hysteria\|xhttp-split]` | Print share links or Xray JSON profile |
+| `xhttp-split on\|off\|domain NAME` | Toggle XHTTP split mode or set split domain |
+| `outbound-proxy` | Add, edit, or remove custom outbound proxy |
 | `status` | Show service and config status |
 | `validate` | Validate rendered configs |
 | `geodata` | Update geo data files |
-| `firewall status` | Show UFW state |
-| `firewall apply` | Re-apply configured UFW rules |
+| `firewall status\|apply` | Show or re-apply UFW rules |
 | `tune [--fast-dns] [--check]` | Apply or verify high-BDP buffer, NIC, and optional `1.1.1.1` DNS tuning |
-| `reality scan` | Probe REALITY targets |
+| `reality scan [--apply\|--select]` | Probe and select REALITY target |
 | `vless-encryption on\|off\|status` | Manage VLESS payload encryption |
-| `tor on\|off` | Optional exit-node Tor routing |
-| `reinstall [--commit COMMIT]` | Clean reinstall the reviewed commit, keep state |
-
-## VLESS Encryption
-
-Fresh edge installs enable Xray-core VLESS Encryption. The official
-`xray vlessenc` command generates one X25519-authenticated pair; ephemeral key
-exchange remains post-quantum safe. Server and client strings stay in
-`secrets.json`.
-
-Existing nodes upgrade with encryption disabled to preserve current clients:
-
-```bash
-sudo kokoro-xray vless-encryption on
-kokoro-xray link
-```
-
-Enabling or disabling changes every client profile. Refresh links afterward.
-The VLESS layer protects payloads inside XHTTP; TLS or REALITY remains required
-for transport security and censorship resistance.
-
-## Hysteria2
-
-Run `sudo kokoro-xray edge` and enable Hysteria2 during onboarding. It runs in
-parallel with the selected VLESS mode and defaults to:
-
-- Real Let's Encrypt certificate managed by Caddy
-- Automatic Xray restart after Caddy renews that certificate
-- UDP port hopping across `443,20000-20020`
-- One QUIC listener on the first port; IPv4/IPv6 NAT redirects the other ports
-  to it. `kokoro-hysteria-hop.service` restores these rules at boot and removes
-  them when HY2 is disabled. This is a oneshot, not a resident daemon.
-- Salamander packet obfuscation (upstream's Gecko mode is not enabled)
-- BBR with the aggressive profile
-- HTTP/3 masquerade proxying to the selected public website
-
-Caddy disables its own HTTP/3 listener while Hysteria2 is enabled so Xray alone
-owns UDP `443`. Hysteria Realm/NAT-to-NAT mode is intentionally not configured.
-
-## Custom Outbound Proxy
-
-Interactive edge and exit setup offer an optional SOCKS5 or HTTP CONNECT
-proxy. Enter its host, port, username, password, and a comma-separated list
-such as `example.com,geosite:google,geoip:us`. A hostname matches itself
-and its subdomains. `geosite:` selects a domain list and `geoip:` selects
-an IP range list from the node's installed geodata. Either kind of match
-is sufficient. With a `geoip:` entry, Xray can resolve a hostname when it
-reaches an IP rule.
-
-For cross-border e-commerce, enter `preset:ecommerce` to include TikTok
-(including TikTok Shop), YouTube, Instagram, and Shopify. For AI services,
-enter `preset:ai` to include OpenAI (including ChatGPT), Anthropic (including
-Claude), DeepSeek, Google Gemini, and Perplexity. You can combine both presets
-and your own entries, for example `preset:ecommerce,preset:ai,example.com`.
-The menu expands presets into editable `geosite:` entries and removes duplicates.
-
-After enabling a preset on the edge, re-export your VLESS client JSON so its
-domain rules send the selected services through the tunnel ahead of the CN
-block. If the proxy is configured only on a paired exit, the edge has no copy
-of its selections. For DeepSeek in that setup, add `geosite:deepseek` to the
-client's tunnel rules ahead of its CN block.
-
-On an existing node, choose **12) Configure outbound proxy** or run
-`sudo kokoro-xray outbound-proxy`. Press Enter on any field to keep its saved
-value when editing. The password stays hidden. Run `sudo kokoro-xray apply`
-(menu option 4) to activate the saved changes and reload services. There is no
-need to re-enter transport, domain, or certificate settings.
-
-Matching TCP uses the custom proxy ahead of the node's normal routes. Matching
-UDP is blocked, so QUIC may need to fall back to TCP. Unmatched traffic keeps
-its normal route. On a paired setup, configure the proxy on the exit to keep
-the WireGuard hop. Configuring it on the edge sends matching traffic from
-the edge itself. IP-only traffic without a sniffable hostname cannot match
-a domain rule.
-
-Credentials are stored in server secrets and excluded from client exports.
-Use a proxy that requires authentication on a trusted or encrypted link.
-Plain SOCKS5 and HTTP CONNECT do not encrypt the credentials on that link.
-
-## REALITY Target Scan
-
-```bash
-kokoro-xray reality scan
-kokoro-xray reality scan --domains www.sky.com,github.com
-kokoro-xray reality scan --apply
-sudo kokoro-xray apply
-```
-
-The scanner requires the target's locally resolved addresses to announce from
-the VPS's ASN. RIPEstat supplies BGP origin-ASN data over HTTPS. The VPS's public
-IPv4 is detected over HTTPS; set `KOKORO_PUBLIC_ADDRESS` to its literal public IP
-when detection does not represent the address clients use. A transit/upstream
-ASN is not the same thing as the prefix's announcing ASN.
-
-Candidates come from curated seeds, the current SNI, VPS PTR suffixes, and
-`--domains` / `--file`. PTR names are hints, not proof. There is no complete
-public ASN-to-website directory; a provider may have no suitable target among
-these candidates. Supply known provider-hosted websites if discovery finds none.
-You do not need to own those domains. Unknown, mixed, or mismatching ASNs stop
-selection; the installer does not silently fall back to a popular CDN target.
-
-Matching candidates must also pass TLS 1.3 with certificate/hostname verification,
-ALPN `h2`, certificate SAN coverage, and redirect checks. Candidates are ranked
-by measured TLS handshake latency, then score. Selecting a target rechecks it
-and pins the tested IP as `dest`, keeping the domain as SNI. Manual onboarding
-uses the same checks. Rescan when the target IP changes. Existing configurations
-are not rewritten automatically; rerun `reality scan --select` and `apply` to
-replace an older target. ASN lookups happen during selection, not on every apply.
-Noninteractive `edge` setup also checks its configured SNI before installation;
-preconfigure a suitable domain instead of relying on the generic default.
-
-This follows [upstream REALITY target guidance](https://github.com/XTLS/Xray-docs-next/blob/main/docs/en/config/transports/reality.md).
-Same-ASN selection reduces one inconsistency; it is not proof against GFW
-detection or a guarantee that the SNI resolves identically inside China.
-RIPEstat sees the queried public IPs. No credentials are sent.
-
-Both RAW Vision REALITY and XHTTP REALITY use these target selection checks.
+| `tor on\|off` | Toggle exit-node Tor routing |
+| `reinstall [--commit COMMIT]` | Clean reinstall pinned commit, keeping state |
 
 ## Files
 
 - Install dir: `/opt/kokoro-xray`
-- Command symlink: `/usr/local/bin/kokoro-xray`
-- Settings: `~/.kokoro-xray/config.json`
+- Symlink: `/usr/local/bin/kokoro-xray`
+- Config: `~/.kokoro-xray/config.json`
 - Secrets: `~/.kokoro-xray/secrets.json`
 - Xray config: `/usr/local/etc/xray/config.json`
 - Caddyfile: `/etc/caddy/Caddyfile`
-- Hysteria2 certificates: `/var/lib/kokoro-caddy/certificates/`
+- Hysteria2 / RAW TLS certs: `/var/lib/kokoro-caddy/certificates/`
 
 ## Notes
 
-- Xray downloads are verified against repository-pinned SHA-256 hashes.
-- Xray-core is pinned to the latest tested stable release.
-- On VPSes with at most 2 CPUs and 4 GiB RAM, edge and exit setup keep existing
-  swap or zram and add persistent disk swap as needed to reach RAM size.
-  Set up zram beforehand to avoid allocating a disk swap file.
-- All VPSes use SHA-256 verified prebuilt binaries for the default Caddy versions.
-  Stock Caddy comes from the official
-  release. The project builds the pinned caddy-l4 variant on GitHub Actions.
-  See the [prebuilt workflow](.github/workflows/caddy-prebuilt.yml) when updating
-  either version.
-  If verification fails, setup stops. Only larger VPSes with custom versions
-  build from source.
-- If distro Go is too old, Caddy builds use a managed Go toolchain under `/usr/local/kokoro-go`.
-- UFW defaults to deny incoming and allow outgoing when firewall support is enabled.
-- XHTTP client JSON exports explicitly use the [Xray-core v26.3.27 XMUX defaults](https://github.com/XTLS/Xray-core/blob/v26.3.27/infra/conf/transport_internet.go#L391-L401), including `maxConcurrency: 1`. Each XMUX connection client handles one active proxied session at a time. Throughput depends on the network and workload.
+- Xray-core and default Caddy binaries are verified against pinned SHA-256 digests (custom Caddy versions build from source with a managed Go toolchain under `/usr/local/kokoro-go` if distro Go is too old).
+- Hosts with at most 2 CPUs and 4 GiB RAM automatically top up swap to match RAM size when needed.
+- UFW defaults to deny incoming and allow outgoing when enabled.
 
 ## License
 

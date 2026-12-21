@@ -39,14 +39,14 @@ kokoro_onboard_reality_target() {
             kokoro_log "REALITY target set from scan"
             return 0
         fi
-        kokoro_warn "scan found no verified same-ASN target"
+        kokoro_warn "scan found no verified same-ASN or non-CDN target"
     fi
-    while read -r -p "Provider-hosted REALITY domain (ownership not required; empty cancels): " sni; do
+    while read -r -p "REALITY target domain (same-ASN or remote non-CDN; empty cancels): " sni; do
         [[ -n "$sni" ]] || return 1
         if kokoro_reality_apply_host "$sni"; then
             return 0
         fi
-        kokoro_warn "choose another domain hosted in this VPS's ASN"
+        kokoro_warn "enter a remote TLS 1.3 non-CDN domain (not pointing to this VPS), or press Enter to cancel"
     done
     return 1
 }
@@ -59,7 +59,7 @@ kokoro_onboard_edge() {
         if [[ "$mode" == "reality" || "$mode" == "both" ]]; then
             source "${KOKORO_ROOT}/lib/reality-scan.sh"
             kokoro_reality_apply_host "$(kokoro_cfg '.inbound.reality.server_names[0]')" ||
-                kokoro_die "noninteractive REALITY setup requires a verified same-ASN target"
+                kokoro_die "noninteractive REALITY setup requires a verified same-ASN or non-CDN target"
         fi
         if kokoro_raw_tls_enabled; then
             kokoro_raw_tls_domain_check "$(kokoro_tls_domain)" ||
@@ -114,7 +114,7 @@ kokoro_onboard_edge() {
         fi
 
         kokoro_onboard_reality_target "$do_scan" ||
-            kokoro_die "REALITY setup stopped without a verified same-ASN target"
+            kokoro_die "REALITY setup stopped without a verified target"
     fi
 
     hy_enabled="$(kokoro_cfg '.inbound.hysteria.enabled // false')"

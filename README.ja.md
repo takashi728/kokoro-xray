@@ -4,28 +4,27 @@
   <img src="docs/img/kokoro-neko.jpg" alt="kokoro-xray" width="360">
 </p>
 
-Xray のエッジ/エグジット構築用の小さなシェルマネージャーだにゃ〜
+Debian / Ubuntu 向けの軽量 Xray エッジ・エグジット管理ツールだにゃ〜。状態を JSON で保持し、`jq` で設定をレンダリング、検証後にリロードするにゃ。
 
-スクリプトは状態を JSON で保持し、`jq` で設定をレンダリングし、リロード前に検証を行い、大きなフレームワークへの依存をさけているにゃ。
+[English](README.md) | [日本語 (猫娘)](README.ja.md)
 
-[English](README.md) | [日本語](README.ja.md)
+## 機能
 
-## サポートモード
-
-- エッジ単一ノード: VLESS XHTTP REALITY、TLS、または両方
-- エッジ + エグジット: エッジが WireGuard を経てトラフィックをエグジットに転送
-- TLS エッジ: Caddy が ACME と HTTPS ルーティングを処理
-- REALITY エッジ: Xray がパブリックの `:443` を直接提供
+- **エッジ単一ノード**: VLESS `raw` (Vision) または `xhttp`（`reality` / `tls` / `both`）
+- **XHTTP split & ラウンドロビン**: 上り・下り分離と複数経路バランシング（[docs/xhttp-split.md](docs/xhttp-split.md)、[docs/xhttp-round-robin.md](docs/xhttp-round-robin.md)）
+- **Hysteria2**: UDP ポートホッピング＋Salamander 難読化の並列稼働（任意）
+- **エッジ + エグジット**: WireGuard トンネル連携、エグジット側 Tor ルーティング（任意）
+- **カスタム送信プロキシ**: ドメイン / `geosite:` / `geoip:` / プリセットで SOCKS5・HTTP CONNECT を振り分け（任意）
 
 ## 要件
 
-- Debian または Ubuntu
-- ルート権限
-- エッジノードで `443/tcp` を開放
-- TLS エッジノードでは ACME のため `80/tcp` を開放
-- エッジ + エグジットを使う場合はエグジットノードの UDP ポートを開放 (デフォルト `51820/udp`)
+- Debian または Ubuntu（root 権限）
+- エッジノードで `443/tcp` を開放（TLS ACME 利用時は `80/tcp` も開放）
+- Hysteria2 利用時は UDP ポート（デフォルト `443,20000-20020/udp`）と DNS-only ドメインを用意
+- エッジ + エグジット利用時はエグジットの UDP ポート（デフォルト `51820/udp`）を開放
+- Xray-core `v26.11.9` 以降
 
-## インストール
+## インストール・更新
 
 レビュー済みのインストーラーコミットは
 `b1a4bf0c922f5e5d90b708898bbb71051cbb50da` にゃ。この不変リビジョンから
@@ -38,52 +37,24 @@ curl -fsSL "https://raw.githubusercontent.com/takashi728/kokoro-xray/${commit}/i
 sudo env KOKORO_REPO_COMMIT="$commit" bash /tmp/kokoro-install.sh
 ```
 
-インストーラーは、実インストールを置き換える前に、ステージ済みリポジトリが
-このコミットと完全に一致することを検証するにゃ。一致しなければ起動前に
-中止するにゃ。
+インストーラーは `/opt/kokoro-xray` を置き換える前にステージ済みリポジトリが `$commit` と一致するか検証するにゃ。再実行すると `~/.kokoro-xray` を保持したまま更新できるにゃ。
 
-エッジをセットアップにゃ:
-
-```bash
-sudo kokoro-xray edge
-```
-
-エグジットをセットアップにゃ:
-
-```bash
-sudo kokoro-xray exit
-```
-
-エッジまたはエグジットの対話セットアップで送信プロキシを有効にしたら、
-宛先の入力欄で `preset:ecommerce`（越境 EC）か `preset:ai`（AI サービス）を選べるにゃ。
-両方使う場合は `preset:ecommerce,preset:ai` と入力してね。既存ノードでは更新後に
-`sudo kokoro-xray outbound-proxy` で設定し、`sudo kokoro-xray apply` で反映するにゃ。
-対象サービスとクライアント設定の詳細は[英語版の説明](README.md#custom-outbound-proxy)を見てね。
-
-## 更新
-
-ふつうの更新では既存の状態を保持するにゃ。**インストール**にある
-レビュー済みの不変ブートストラップを取得して実行した後:
+設定を反映してサービスをリロードするにゃ:
 
 ```bash
 sudo kokoro-xray apply
 ```
 
-クリーンな再インストールは `/opt/kokoro-xray` を削除し、`~/.kokoro-xray` は保持するにゃ:
+クリーン再インストール（`/opt/kokoro-xray` を置き換え、`~/.kokoro-xray` は保持）:
 
 ```bash
 sudo kokoro-xray reinstall
 sudo kokoro-xray apply
 ```
 
-コミット固定を導入する前のインストールには
-`~/.kokoro-xray/installed-commit` がないにゃ。`reinstall` を使う前に、
-固定済みブートストラップを一度だけ再実行してねにゃ。ブートストラップが
-ノード状態を変更せずに信頼済みリビジョンを記録するにゃ。
+## クイックスタート
 
-## 基本フロー
-
-単一エッジ:
+### 単一エッジ
 
 ```bash
 sudo kokoro-xray edge
@@ -92,7 +63,7 @@ kokoro-xray link
 kokoro-xray status
 ```
 
-エッジ + エグジット:
+### エッジ + エグジット
 
 ```bash
 # エグジット上で
@@ -103,26 +74,92 @@ sudo kokoro-xray edge
 sudo kokoro-xray pair
 sudo kokoro-xray apply
 
-# エグジットに戻り、プロンプトでエッジのピア情報を貼り付け
+# エグジットに戻り、エッジのピア情報を貼り付け
 sudo kokoro-xray pair
 sudo kokoro-xray apply
 ```
 
-## クライアント出力
+## トランスポートとプロトコル
 
-標準の共有リンクにゃ:
+### RAW / Vision (`raw`)
+
+新規エッジ構築のデフォルト（`raw` + `reality`）だにゃ。サーバーは `xtls-rprx-vision`、クライアント出力は QUIC (UDP/443) 対応の `xtls-rprx-vision-udp443` を使うにゃ。
+
+- **`raw` + `reality`**: Xray が `:443` を直接リッスン（TLS や Hysteria2 と併用時は Caddy L4 経由で `:8443`）。
+- **`raw` + `tls`**: VPS を直接指す DNS-only ドメイン（A / AAAA）が必要にゃ。Xray の制限によりフォールバック併用時は `decryption: "none"` になるにゃ。
+- **`raw` + `both`**: Caddy L4 が REALITY SNI を `127.0.0.1:8443`、TLS SNI を `127.0.0.1:8444` へ振り分けるにゃ。
+
+`raw` + `tls` の通常 HTTPS アクセスは Caddy（`127.0.0.1:8080`）経由で Podman 上の軽量 PrivateBin コンテナ（`127.0.0.1:8081`、ループバック限定）へフォールバックするにゃ。
+
+### XHTTP (`xhttp`)
+
+CDN プロキシや上り・下り分離（split）を使う場合は `xhttp` を選ぶにゃ。
+
+**Cloudflare セットアップ:**
+
+1. VPS を指す **DNS-only** レコードを作成するにゃ。
+2. `sudo kokoro-xray edge` で `xhttp` と `tls` を選び、HTTPS が通ることを確認するにゃ。
+3. **Proxied**（オレンジ雲）と **Full (strict)** SSL/TLS を有効にするにゃ。他ルールがキャッシュを強制する場合のみ **Bypass cache** を追加するにゃ。
+
+split 構成やラウンドロビンの詳細は [docs/xhttp-split.md](docs/xhttp-split.md) と [docs/xhttp-round-robin.md](docs/xhttp-round-robin.md) を見てねにゃ。
+
+### Hysteria2
+
+`sudo kokoro-xray edge` の途中で有効化できるにゃ。Caddy が管理する Let's Encrypt 証明書、`443,20000-20020` の UDP ポートホッピング（`kokoro-hysteria-hop.service` で NAT リダイレクト）、Salamander 難読化、BBR (aggressive)、HTTP/3 マスカレードを使って VLESS と並列稼働するにゃ。Hysteria2 稼働中は Caddy 側の HTTP/3 を止めて Xray が UDP `443` を専有するにゃ。
+
+### VLESS 暗号化
+
+新規エッジでは Xray-core の VLESS 暗号化（`xray vlessenc`、X25519 認証＋耐量子一時鍵交換）がデフォルト有効にゃ。既存ノードで切り替えた後はクライアントプロファイルを再出力してねにゃ:
 
 ```bash
+sudo kokoro-xray vless-encryption on
 kokoro-xray link
 ```
 
-完全な JSON インポートに対応するクライアント向け TLS XHTTP JSON エクスポート:
+## クライアント出力
+
+| プロファイル | コマンド |
+| --- | --- |
+| 共有リンク（メニューでは `--qr`） | `kokoro-xray link` |
+| REALITY Xray JSON | `kokoro-xray link --json reality` |
+| TLS Xray JSON | `kokoro-xray link --json tls` |
+| Hysteria2 Xray JSON（全ホップ範囲） | `kokoro-xray link --json hysteria` |
+| XHTTP split Xray JSON | `kokoro-xray link --json xhttp-split <UP> [DOWN]` |
+
+- `raw` は共有 URL では `type=tcp`、ネイティブ JSON では `network: "raw"` として出力されるにゃ。
+- `hysteria2://` URI には `mport`（v2rayN）と `port`/`mportHopInt`（Happ）が付くにゃ。
+- `KOKORO_PUBLIC_ADDRESS` を指定すると REALITY 出力の公開 IPv4 検出を上書きできるにゃ。
+
+## カスタム送信プロキシ
+
+セットアップ中、または以下のコマンドで認証付き SOCKS5 / HTTP CONNECT プロキシを設定できるにゃ:
 
 ```bash
-kokoro-xray link --json tls
+sudo kokoro-xray outbound-proxy
+sudo kokoro-xray apply
 ```
 
-TLS モードでは、クライアントアプリが URL サブスクリプションから高度な XHTTP 設定を保持できない場合は JSON エクスポートを使ってねにゃ。
+カンマ区切りでドメイン、`geosite:`、`geoip:`、またはプリセットを指定できるにゃ:
+
+- `preset:ecommerce`: TikTok (TikTok Shop 含む)、YouTube、Instagram、Shopify
+- `preset:ai`: OpenAI/ChatGPT、Anthropic/Claude、DeepSeek、Google Gemini、Perplexity
+
+一致した TCP はプロキシ経由、一致した UDP はブロックされるにゃ。認証情報は `secrets.json` のみに保存され、クライアント出力には含まれないにゃ。
+
+## REALITY ターゲットスキャン
+
+```bash
+kokoro-xray reality scan
+kokoro-xray reality scan --domains github.com,www.wikipedia.org
+kokoro-xray reality scan --apply
+sudo kokoro-xray apply
+```
+
+候補はシードリスト（`data/reality-seeds.txt`）、VPS の PTR サフィックス、現在の SNI、`--domains` / `--file` から収集するにゃ。
+
+1. **同一 ASN 優先**: RIPEstat で BGP origin ASN を調べ、同一 ASN の検証済み候補があればその中から遅延・スコア順に選ぶにゃ。
+2. **最寄りの非 CDN フォールバック**: VPS の ASN が取得できないか同一 ASN 候補が見つからない場合、自動で検証済みの非 CDN 候補へフォールバックし、低遅延の上位候補からランダムに選ぶにゃ。
+3. **検証と除外**: TLS 1.3・ALPN `h2`・証明書 SAN・リダイレクトを確認し、Apple/iCloud/Microsoft、`.cn`/`.ru`/`.ir`、既知 CDN の ASN・レスポンスヘッダ、そして VPS 自身の IP を指すドメイン（`self-ip`）は除外するにゃ。
 
 ## コマンド
 
@@ -132,64 +169,34 @@ TLS モードでは、クライアントアプリが URL サブスクリプシ�
 | `exit [--keep-secrets]` | エグジットノードをインストールまたは更新 |
 | `apply` | 設定をレンダリング、検証し、サービスをリロード |
 | `pair` | エッジ/エグジット間の WireGuard ピア情報を交換 |
-| `link [--json tls]` | クライアントリンクまたは Xray TLS JSON プロファイルを出力 |
+| `link [--json tls\|reality\|hysteria\|xhttp-split]` | 共有リンクまたは Xray JSON を出力 |
+| `xhttp-split on\|off\|domain NAME` | XHTTP split の切替・split ドメイン設定 |
+| `outbound-proxy` | カスタム送信プロキシの追加・編集・削除 |
 | `status` | サービスと設定のステータスを表示 |
 | `validate` | レンダリングされた設定を検証 |
 | `geodata` | ジオデータファイルを更新 |
-| `firewall status` | UFW の状態を表示 |
-| `firewall apply` | 設定済みの UFW ルールを再適用 |
-| `tune [--fast-dns] [--check]` | 高 BDP バッファ・NIC・任意の `1.1.1.1` DNS チューニングを適用または確認 |
-| `reality scan` | REALITY ターゲットをプロブ |
+| `firewall status\|apply` | UFW の状態表示・ルール再適用 |
+| `tune [--fast-dns] [--check]` | 高 BDP バッファ・NIC・任意 `1.1.1.1` DNS チューニング |
+| `reality scan [--apply\|--select]` | REALITY ターゲットをプロブ・選択 |
 | `vless-encryption on\|off\|status` | VLESS ペイロード暗号化の管理 |
-| `tor on\|off` | エグジットノードの Tor ルーティング (任意) |
-| `reinstall [--commit COMMIT]` | レビュー済みコミットをクリーンに再インストールし、状態を保持 |
-
-## VLESS 暗号化
-
-新規エッジインストールでは Xray-core の VLESS 暗号化を有効にするにゃ。
-公式の `xray vlessenc` コマンドが X25519 認証済みペアを 1 組生成し、一時的な鍵交換は
-ポスト量子耐性を保つにゃ。サーバーとクライアントの文字列は `secrets.json`
-に保持されるにゃ。
-
-既存ノードは現在のクライアントを維持するため、暗号化を無効のままアップグレードするにゃ:
-
-```bash
-sudo kokoro-xray vless-encryption on
-kokoro-xray link
-```
-
-有効化・無効化はすべてのクライアントプロファイルを変更するにゃ。その後にリンクを再取得してねにゃ。
-VLESS レイヤーは XHTTP 内部のペイロードを保護するにゃ。トランスポートのセキュリティと
-検閲回避には引き続き TLS または REALITY が必要だにゃ。
-
-## REALITY ターゲットスキャン
-
-```bash
-kokoro-xray reality scan
-kokoro-xray reality scan --domains www.sky.com,github.com
-kokoro-xray reality scan --apply
-sudo kokoro-xray apply
-```
-
-スキャナは DNS、TLS 1.3、ALPN `h2`、証明書カバレッジ、リダイレクト動作を確認するにゃ。
+| `tor on\|off` | エグジットノードの Tor ルーティング切替 |
+| `reinstall [--commit COMMIT]` | 状態保持でピン留めコミットをクリーン再インストール |
 
 ## ファイル
 
-- インストールディレクトリ: `/opt/kokoro-xray`
-- コマンドシンボリックリンク: `/usr/local/bin/kokoro-xray`
+- インストール先: `/opt/kokoro-xray`
+- シンボリックリンク: `/usr/local/bin/kokoro-xray`
 - 設定: `~/.kokoro-xray/config.json`
 - シークレット: `~/.kokoro-xray/secrets.json`
 - Xray 設定: `/usr/local/etc/xray/config.json`
 - Caddyfile: `/etc/caddy/Caddyfile`
+- Hysteria2 / RAW TLS 証明書: `/var/lib/kokoro-caddy/certificates/`
 
 ## 備考
 
-- Xray のダウンロードはアップストリームの SHA256 ダイジェストファイルで検証されるにゃ。
-- Xray-core は最新かつテスト済みの安定リリースにピン留めされているにゃ。
-- Caddy ビルドはピン留めされており、必要な場合のみ再ビルドされるにゃ。
-- ディストリビューションの Go が古い場合、Caddy ビルドは `/usr/local/kokoro-go` 以下の管理済み Go ツールチェーンを使うにゃ。
-- ファイアウォール対応を有効にすると、UFW は受信デニ・送信アローがデフォルトになるにゃ。
-- XMUX はスループットのために `maxConcurrency: "5-10"` を使うにゃ。Xray-core v26.6.27 以降はデフォルトが `maxConnections: 6` (anti-RKN) に変更されたが、これは HTTP/2 の接続プールを制限し、大容量ダウンロードのボトルネックになるにゃ。`maxConcurrency: "5-10"` は接続内での多重化を許可しつつ、フィンガープリンティングを避けるため値をランダム化するにゃ。
+- Xray-core とデフォルトの Caddy バイナリはピン留め SHA-256 ダイジェストで検証されるにゃ（カスタム Caddy 版のみソースからビルドし、ディストロの Go が古い場合は `/usr/local/kokoro-go` を使うにゃ）。
+- 2 CPU / 4 GiB RAM 以下の VPS では必要に応じて RAM 相当までスワップを自動確保するにゃ。
+- UFW を有効化すると受信拒否・送信許可がデフォルトになるにゃ。
 
 ## ライセンス
 

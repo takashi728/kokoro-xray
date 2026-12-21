@@ -61,8 +61,7 @@ test_apply_host
 if [[ "${KOKORO_LIVE_SCAN:-}" == "1" ]]; then
     kokoro_reality_network_init
     out="$(kokoro_reality_validate_one github.com)"
-    # A foreign ASN is an expected rejection, not an outage in the TLS scanner.
-    [[ "$out" == OK$'\t'* || "$out" == *$'\tasn-mismatch-or-unknown\t'* ]] || {
+    [[ "$out" == OK$'\t'* ]] || {
         echo "live fail: $out"; exit 1;
     }
     echo "live ASN policy OK"
