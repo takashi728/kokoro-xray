@@ -27,11 +27,11 @@ Debian / Ubuntu 向けの軽量 Xray エッジ・エグジット管理ツール�
 ## インストール・更新
 
 レビュー済みのインストーラーコミットは
-`129ec92b0a9b68768e7b016f3671af7715491e48` にゃ。この不変リビジョンから
+`9406bd20a4d327808aa3fdba7a54f06139f0d8f7` にゃ。この不変リビジョンから
 ブートストラップを取得し、同じ SHA をブートストラップに渡すにゃ:
 
 ```bash
-commit=129ec92b0a9b68768e7b016f3671af7715491e48
+commit=9406bd20a4d327808aa3fdba7a54f06139f0d8f7
 curl -fsSL "https://raw.githubusercontent.com/takashi728/kokoro-xray/${commit}/install.sh" \
     -o /tmp/kokoro-install.sh
 sudo env KOKORO_REPO_COMMIT="$commit" bash /tmp/kokoro-install.sh

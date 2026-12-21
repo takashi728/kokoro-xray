@@ -23,11 +23,11 @@ Lightweight shell manager for Xray edge/exit deployments on Debian and Ubuntu. S
 ## Install & Update
 
 The reviewed installer commit is
-`129ec92b0a9b68768e7b016f3671af7715491e48`. Download the bootstrap from that
+`9406bd20a4d327808aa3fdba7a54f06139f0d8f7`. Download the bootstrap from that
 immutable revision and pass the same SHA to it:
 
 ```bash
-commit=129ec92b0a9b68768e7b016f3671af7715491e48
+commit=9406bd20a4d327808aa3fdba7a54f06139f0d8f7
 curl -fsSL "https://raw.githubusercontent.com/takashi728/kokoro-xray/${commit}/install.sh" \
     -o /tmp/kokoro-install.sh
 sudo env KOKORO_REPO_COMMIT="$commit" bash /tmp/kokoro-install.sh
