@@ -114,6 +114,8 @@ hysteria="$(kokoro_link_hysteria_url | tr -d '\n')"
 [[ "$hysteria" == *"mport=443%2C20000-20020"* ]]
 [[ "$hysteria" == *"&port=443%2C20000-20020"* ]]
 [[ "$hysteria" == *"&mportHopInt=10"* ]]
+[[ "$hysteria" != *"upmbps="* ]]
+[[ "$hysteria" != *"downmbps="* ]]
 
 hysteria_json="$(kokoro_link_show --json hysteria)"
 printf '%s\n' "$hysteria_json" | jq -e '.outbounds[0].settings.port == 443' >/dev/null
@@ -125,6 +127,8 @@ printf '%s\n' "$hysteria_json" | jq -e '
       "settings": {"mode":"intervalremote","interval":"10-20","remotePorts":"443,20000-20020"}
     }
     and (.outbounds[0].streamSettings.finalmask.quicParams | has("udpHop") | not)
+    and (.outbounds[0].streamSettings.finalmask.quicParams | has("brutalUp") | not)
+    and (.outbounds[0].streamSettings.finalmask.quicParams | has("brutalDown") | not)
     and .outbounds[0].streamSettings.finalmask.quicParams.maxStreamReceiveWindow == 16777216
     and .outbounds[0].streamSettings.finalmask.quicParams.maxConnectionReceiveWindow == 41943040
     and .outbounds[0].streamSettings.finalmask.quicParams.keepAlivePeriod == 15
@@ -139,6 +143,40 @@ printf '%s\n' "$hysteria_json" | jq -e '
 if command -v xray >/dev/null 2>&1; then
     printf '%s\n' "$hysteria_json" >"${HOME}/.kokoro-xray/client-hysteria.json"
     xray run -test -config "${HOME}/.kokoro-xray/client-hysteria.json"
+fi
+
+# Client-side Hysteria2 Brutal speed overrides.
+hy2_override="$(kokoro_link_show --json hysteria --down 500 --up 100)"
+printf '%s\n' "$hy2_override" | jq -e '
+    .outbounds[0].streamSettings.finalmask.quicParams.congestion == "brutal"
+    and .outbounds[0].streamSettings.finalmask.quicParams.brutalDown == "500 mbps"
+    and .outbounds[0].streamSettings.finalmask.quicParams.brutalUp == "100 mbps"
+    and .outbounds[0].streamSettings.finalmask.quicParams.bbrProfile == "aggressive"
+' >/dev/null
+if command -v xray >/dev/null 2>&1; then
+    printf '%s\n' "$hy2_override" >"${HOME}/.kokoro-xray/client-hysteria-brutal.json"
+    xray run -test -config "${HOME}/.kokoro-xray/client-hysteria-brutal.json"
+fi
+
+# Server-to-client direction inversion (server up=500 -> client down=500, server down=100 -> client up=100).
+kokoro_cfg_set '.inbound.hysteria.up_mbps' '500'
+kokoro_cfg_set '.inbound.hysteria.down_mbps' '100'
+hy2_inverted_url="$(kokoro_link_hysteria_url | tr -d '\n')"
+[[ "$hy2_inverted_url" == *"&upmbps=100"* ]]
+[[ "$hy2_inverted_url" == *"&downmbps=500"* ]]
+hy2_inverted_json="$(kokoro_link_show --json hysteria)"
+printf '%s\n' "$hy2_inverted_json" | jq -e '
+    .outbounds[0].streamSettings.finalmask.quicParams.congestion == "brutal"
+    and .outbounds[0].streamSettings.finalmask.quicParams.brutalDown == "500 mbps"
+    and .outbounds[0].streamSettings.finalmask.quicParams.brutalUp == "100 mbps"
+' >/dev/null
+kokoro_cfg_set '.inbound.hysteria.up_mbps' '0'
+kokoro_cfg_set '.inbound.hysteria.down_mbps' '0'
+
+# Invalid speed must fail non-zero.
+if (kokoro_link_show --json hysteria --up abc) >/dev/null 2>&1; then
+    echo "invalid --up unexpectedly succeeded" >&2
+    exit 1
 fi
 
 # Native Linux TUN mode export checks across profiles.
@@ -201,6 +239,13 @@ printf '%s\n' "$hy2_tun" | jq -e '
     and .dns.servers[1].domains == ["full:hy2.example.com"]
 ' >/dev/null
 
+hy2_tun_brutal="$(kokoro_link_show --json hysteria --down 1gbps --up 200m --tun)"
+check_tun_common "$hy2_tun_brutal" true hysteria-brutal
+printf '%s\n' "$hy2_tun_brutal" | jq -e '
+    (.outbounds[] | select(.tag == "kokoro-hysteria2").streamSettings.finalmask.quicParams) as $q
+    | $q.congestion == "brutal" and $q.brutalDown == "1000 mbps" and $q.brutalUp == "200 mbps"
+' >/dev/null
+
 kokoro_cfg_set '.inbound.xhttp_split' 'true'
 split_tun="$(kokoro_link_show --json xhttp-split cdn-h2 reality=203.0.113.10 --tun)"
 check_tun_common "$split_tun" true xhttp-split
@@ -211,6 +256,13 @@ check_tun_common "$rr_tun" true round-robin
 printf '%s\n' "$rr_tun" | jq -e '
     (.routing.balancers | length > 0)
     and (.dns.servers[0].domains | sort) == ["full:cdn.example.com", "full:hy2.example.com"]
+' >/dev/null
+
+rr_tun_brutal="$(kokoro_link_show --down 1gbps --up 200m --tun --json round-robin --strategy roundRobin 203.0.113.10 cdn-h2 reality=203.0.113.10)"
+check_tun_common "$rr_tun_brutal" true round-robin-brutal
+printf '%s\n' "$rr_tun_brutal" | jq -e '
+    (.outbounds[] | select(.tag == "kokoro-rr-hy2").streamSettings.finalmask.quicParams) as $q
+    | $q.congestion == "brutal" and $q.brutalDown == "1000 mbps" and $q.brutalUp == "200 mbps"
 ' >/dev/null
 SCRIPT
 

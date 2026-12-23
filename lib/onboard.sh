@@ -146,6 +146,30 @@ kokoro_onboard_edge() {
         read -r -p "Masquerade website [$(kokoro_cfg '.inbound.hysteria.masquerade')]: " hy_masquerade
         hy_masquerade="${hy_masquerade,,}"
         [[ -n "$hy_masquerade" ]] && kokoro_cfg_set_str '.inbound.hysteria.masquerade' "$hy_masquerade"
+        local cur_up cur_down hy_up_input hy_down_input hy_up hy_down
+        cur_up="$(kokoro_cfg '.inbound.hysteria.up_mbps // 0')"
+        cur_down="$(kokoro_cfg '.inbound.hysteria.down_mbps // 0')"
+        read -r -p "Hysteria2 server upload cap Mbps (= max client download, 0=auto/BBR) [${cur_up}]: " hy_up_input
+        if [[ -n "$hy_up_input" ]]; then
+            hy_up="$(kokoro_hysteria_parse_mbps "$hy_up_input")" ||
+                kokoro_die "invalid Hysteria2 upload speed: ${hy_up_input} (use 0, 100, 100mbps, 1gbps, ...)"
+        else
+            hy_up="$cur_up"
+        fi
+        read -r -p "Hysteria2 server download cap Mbps (= max client upload, 0=auto/BBR) [${cur_down}]: " hy_down_input
+        if [[ -n "$hy_down_input" ]]; then
+            hy_down="$(kokoro_hysteria_parse_mbps "$hy_down_input")" ||
+                kokoro_die "invalid Hysteria2 download speed: ${hy_down_input} (use 0, 100, 100mbps, 1gbps, ...)"
+        else
+            hy_down="$cur_down"
+        fi
+        kokoro_cfg_set '.inbound.hysteria.up_mbps' "$hy_up"
+        kokoro_cfg_set '.inbound.hysteria.down_mbps' "$hy_down"
+        if (( hy_up > 0 || hy_down > 0 )); then
+            kokoro_cfg_set_str '.inbound.hysteria.congestion' 'brutal'
+        else
+            kokoro_cfg_set_str '.inbound.hysteria.congestion' 'bbr'
+        fi
         kokoro_warn "Hysteria2 domain must resolve directly to this VPS; ordinary CDN proxying cannot carry it"
     fi
 

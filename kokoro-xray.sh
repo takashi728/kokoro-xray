@@ -92,6 +92,9 @@ kokoro_dispatch() {
                 *) kokoro_die "usage: kokoro-xray vless-encryption on|off|status" ;;
             esac
             ;;
+        hysteria)
+            kokoro_hysteria_speed_cli "$@"
+            ;;
         reality)
             case "${1:-}" in
                 scan) shift; exec bash "${KOKORO_ROOT}/roles/reality-scan.sh" "$@" ;;

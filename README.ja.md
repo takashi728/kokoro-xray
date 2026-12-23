@@ -127,6 +127,14 @@ sudo kokoro-xray link --json round-robin 192.0.2.42 cdn-h2 direct-h2=2001:db8::4
 
 `sudo kokoro-xray edge` の途中で有効化できるにゃ。Caddy が管理する Let's Encrypt 証明書、`443,20000-20020` の UDP ポートホッピング（`kokoro-hysteria-hop.service` で NAT リダイレクト）、Salamander 難読化、BBR (aggressive)、HTTP/3 マスカレードを使って VLESS と並列稼働するにゃ。Hysteria2 稼働中は Caddy 側の HTTP/3 を止めて Xray が UDP `443` を専有するにゃ。
 
+Brutal 輻輳制御の帯域上限は任意で設定できるにゃ（デフォルト `0` = auto/BBR。サーバー `up` = クライアント最大下り、サーバー `down` = クライアント最大上り）:
+
+```bash
+sudo kokoro-xray hysteria speed --up 1gbps --down 200mbps
+sudo kokoro-xray apply
+sudo kokoro-xray hysteria speed reset
+```
+
 ### VLESS 暗号化
 
 新規エッジでは Xray-core の VLESS 暗号化（`xray vlessenc`、X25519 認証＋耐量子一時鍵交換）がデフォルト有効にゃ。既存ノードで切り替えた後はクライアントプロファイルを再出力してねにゃ:
@@ -149,7 +157,8 @@ kokoro-xray link
 | Linux TUN モード付き JSON | 任意の `--json` に `--tun`（`systemd-resolved` なしは `--tun-no-dns`）を追加 |
 
 - `raw` は共有 URL では `type=tcp`、ネイティブ JSON では `network: "raw"` として出力されるにゃ。
-- `hysteria2://` URI には `mport`（v2rayN）と `port`/`mportHopInt`（Happ）が付くにゃ。
+- `hysteria2://` URI には `mport`（v2rayN）、`port`/`mportHopInt`（Happ）、非ゼロ時は `upmbps`/`downmbps` が付くにゃ。
+- 出力時に `--down <SPEED> --up <SPEED>` でクライアント側の Hysteria2 Brutal 速度を上書きできるにゃ（例: `kokoro-xray link --json hysteria --down 500 --up 100`。`link` や `round-robin` でも使えるにゃ）。
 - `KOKORO_PUBLIC_ADDRESS` を指定すると REALITY 出力の公開 IPv4 検出を上書きできるにゃ。
 - **v2rayN デスクトップ (Linux) での TUN モード**: `--tun` 付き JSON を **Custom** Xray 設定としてインポートし、v2rayN 側の TUN スイッチは **OFF** のまま、Xray に TUN 権限（root/sudo または `CAP_NET_ADMIN`）を与えて起動するにゃ。`systemd-resolved` がない環境では `--tun-no-dns` を使ってねにゃ。
 
@@ -192,7 +201,8 @@ sudo kokoro-xray apply
 | `exit [--keep-secrets]` | エグジットノードをインストールまたは更新 |
 | `apply` | 設定をレンダリング、検証し、サービスをリロード |
 | `pair` | エッジ/エグジット間の WireGuard ピア情報を交換 |
-| `link [--json tls\|reality\|hysteria\|xhttp-split\|round-robin] [--tun]` | 共有リンクまたは Xray JSON を出力 |
+| `link [--json tls\|reality\|hysteria\|xhttp-split\|round-robin] [--up SPEED] [--down SPEED] [--tun]` | 共有リンクまたは Xray JSON を出力 |
+| `hysteria speed [--up SPEED] [--down SPEED] \| reset` | Hysteria2 の Brutal 帯域上限を設定・リセット |
 | `xhttp-split on\|off\|domain NAME` | XHTTP split の切替・split ドメイン設定 |
 | `outbound-proxy` | カスタム送信プロキシの追加・編集・削除 |
 | `status` | サービスと設定のステータスを表示 |

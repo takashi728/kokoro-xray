@@ -130,6 +130,14 @@ Enable during `sudo kokoro-xray edge`. Runs alongside VLESS using:
 
 While Hysteria2 is enabled, Caddy disables its own HTTP/3 listener so Xray owns UDP `443`.
 
+Optional Brutal congestion control bandwidth caps (defaults to `0` = auto/BBR; server `up` = max client download, server `down` = max client upload):
+
+```bash
+sudo kokoro-xray hysteria speed --up 1gbps --down 200mbps
+sudo kokoro-xray apply
+sudo kokoro-xray hysteria speed reset
+```
+
 ### VLESS Encryption
 
 New edge installs enable Xray-core VLESS Encryption (`xray vlessenc`, X25519-authenticated with post-quantum ephemeral key exchange). Existing nodes can toggle it at any time:
@@ -154,7 +162,8 @@ Toggling encryption invalidates old client profiles; re-export links/JSON afterw
 | Any JSON profile with Linux TUN mode | Add `--tun` (or `--tun-no-dns` without `systemd-resolved`) |
 
 - `raw` exports as `type=tcp` in share URLs and `network: "raw"` in native Xray JSON.
-- `hysteria2://` share URIs include `mport` (v2rayN) and `port`/`mportHopInt` (Happ).
+- `hysteria2://` share URIs include `mport` (v2rayN), `port`/`mportHopInt` (Happ), and `upmbps`/`downmbps` when non-zero.
+- Override Hysteria2 client Brutal speeds on export with `--down <SPEED> --up <SPEED>` (e.g. `kokoro-xray link --json hysteria --down 500 --up 100`, or with `link` / `round-robin`).
 - Set `KOKORO_PUBLIC_ADDRESS` to override public IPv4 detection in exported REALITY profiles.
 - **v2rayN desktop (Linux) TUN mode**: Import the `--tun` JSON as a **Custom** Xray config, keep v2rayN's built-in TUN toggle **off**, and run Xray with Linux TUN privileges (root/sudo or `CAP_NET_ADMIN`). Use `--tun-no-dns` on hosts without `systemd-resolved`.
 
@@ -199,7 +208,8 @@ Use `KOKORO_PUBLIC_ADDRESS` to override public IPv4 detection.
 | `exit [--keep-secrets]` | Install or update exit node |
 | `apply` | Render, validate, and reload services |
 | `pair` | Exchange edge/exit WireGuard peer info |
-| `link [--json tls\|reality\|hysteria\|xhttp-split\|round-robin] [--tun]` | Print share links or Xray JSON profile |
+| `link [--json tls\|reality\|hysteria\|xhttp-split\|round-robin] [--up SPEED] [--down SPEED] [--tun]` | Print share links or Xray JSON profile |
+| `hysteria speed [--up SPEED] [--down SPEED] \| reset` | Set or reset Hysteria2 Brutal speed caps |
 | `xhttp-split on\|off\|domain NAME` | Toggle XHTTP split mode or set split domain |
 | `outbound-proxy` | Add, edit, or remove custom outbound proxy |
 | `status` | Show service and config status |

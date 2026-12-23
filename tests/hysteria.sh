@@ -90,4 +90,118 @@ if [[ -n "${XRAY_BIN:-}" ]]; then
     "$XRAY_BIN" run -test -config "$TMP/xray.json"
 fi
 
+# Customized Brutal bandwidth caps switch congestion to brutal and keep bbrProfile.
+jq '.inbound.hysteria.up_mbps = 500
+    | .inbound.hysteria.down_mbps = 100' "$TMP/config.json" >"$TMP/brutal-config.json"
+jq -n -f "$ROOT/lib/render.jq" \
+    --slurpfile cfg "$TMP/brutal-config.json" \
+    --slurpfile sec "$TMP/secrets.json" >"$TMP/xray-brutal.json"
+jq -e '
+  any(.inbounds[];
+    .tag == "HYSTERIA2_IN"
+    and .streamSettings.finalmask.quicParams.congestion == "brutal"
+    and .streamSettings.finalmask.quicParams.brutalUp == "500 mbps"
+    and .streamSettings.finalmask.quicParams.brutalDown == "100 mbps"
+    and .streamSettings.finalmask.quicParams.bbrProfile == "aggressive")
+' "$TMP/xray-brutal.json" >/dev/null
+if [[ -n "${XRAY_BIN:-}" ]]; then
+    "$XRAY_BIN" run -test -config "$TMP/xray-brutal.json"
+fi
+
+# Parse helper checks
+HOME="$TMP" KOKORO_ROOT="$ROOT" bash <<'SCRIPT'
+set -euo pipefail
+source "$KOKORO_ROOT/lib/common.sh"
+
+check_ok() {
+    local input="$1" expected="$2" got
+    got="$(kokoro_hysteria_parse_mbps "$input")"
+    [[ "$got" == "$expected" ]] || { echo "parse '$input': expected '$expected', got '$got'" >&2; exit 1; }
+}
+check_bad() {
+    local input="$1"
+    if kokoro_hysteria_parse_mbps "$input" >/dev/null 2>&1; then
+        echo "parse '$input': unexpectedly succeeded" >&2
+        exit 1
+    fi
+}
+
+check_ok "0" "0"
+check_ok "0mbps" "0"
+check_ok "0gbps" "0"
+check_ok "100" "100"
+check_ok "100m" "100"
+check_ok "100mb" "100"
+check_ok "100mbps" "100"
+check_ok "1g" "1000"
+check_ok "1gb" "1000"
+check_ok "1gbps" "1000"
+check_ok " 500 Mbps " "500"
+check_ok "00100m" "100"
+check_ok "100000" "100000"
+check_ok "100g" "100000"
+
+check_bad ""
+check_bad "-1"
+check_bad "1.5"
+check_bad "abc"
+check_bad "100kbps"
+check_bad "101g"
+check_bad "100001"
+check_bad "99999999999999999999999"
+SCRIPT
+
+# Preflight validation checks (invalid congestion / up_mbps / down_mbps)
+HOME="$TMP" KOKORO_ROOT="$ROOT" TEST_TMP="$TMP" bash <<'SCRIPT'
+set -euo pipefail
+source "$KOKORO_ROOT/lib/preflight.sh"
+kokoro_ensure_state
+
+if (
+    kokoro_cfg_set_str '.inbound.hysteria.congestion' 'cubic'
+    kokoro_preflight_hysteria
+) >/dev/null 2>&1; then
+    echo "preflight unexpectedly accepted invalid congestion" >&2
+    exit 1
+fi
+
+for bad_json in '"100"' '-1' '1.5' '100001' 'false'; do
+    if (
+        kokoro_cfg_set '.inbound.hysteria.up_mbps' "$bad_json"
+        kokoro_preflight_hysteria
+    ) >/dev/null 2>&1; then
+        echo "preflight unexpectedly accepted up_mbps=$bad_json" >&2
+        exit 1
+    fi
+    if (
+        kokoro_cfg_set '.inbound.hysteria.down_mbps' "$bad_json"
+        kokoro_preflight_hysteria
+    ) >/dev/null 2>&1; then
+        echo "preflight unexpectedly accepted down_mbps=$bad_json" >&2
+        exit 1
+    fi
+done
+
+# Verify CLI speed handler without root
+kokoro_need_root() { :; }
+kokoro_cfg_set '.inbound.hysteria.up_mbps' '0'
+kokoro_cfg_set '.inbound.hysteria.down_mbps' '0'
+kokoro_cfg_set_str '.inbound.hysteria.congestion' 'bbr'
+
+kokoro_hysteria_speed_cli speed --up 1gbps --down 200mbps >/dev/null
+[[ "$(kokoro_cfg '.inbound.hysteria.up_mbps')" == "1000" ]]
+[[ "$(kokoro_cfg '.inbound.hysteria.down_mbps')" == "200" ]]
+[[ "$(kokoro_cfg '.inbound.hysteria.congestion')" == "brutal" ]]
+
+kokoro_hysteria_speed_cli speed --up 0 >/dev/null
+[[ "$(kokoro_cfg '.inbound.hysteria.up_mbps')" == "0" ]]
+[[ "$(kokoro_cfg '.inbound.hysteria.down_mbps')" == "200" ]]
+[[ "$(kokoro_cfg '.inbound.hysteria.congestion')" == "brutal" ]]
+
+kokoro_hysteria_speed_cli speed reset >/dev/null
+[[ "$(kokoro_cfg '.inbound.hysteria.up_mbps')" == "0" ]]
+[[ "$(kokoro_cfg '.inbound.hysteria.down_mbps')" == "0" ]]
+[[ "$(kokoro_cfg '.inbound.hysteria.congestion')" == "bbr" ]]
+SCRIPT
+
 echo "hysteria render: ok"

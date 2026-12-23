@@ -124,54 +124,61 @@ def tls_inbound: {
     + if raw then {routeOnly: true} else {} end)
 };
 
-def hysteria_inbound: {
-  tag: "HYSTERIA2_IN",
-  listen: "0.0.0.0",
-  port: (cfg.inbound.hysteria.ports | split(",")[0] | split("-")[0] | tonumber),
-  protocol: "hysteria",
-  settings: {
-    version: 2,
-    users: [{ auth: sec.inbound.hysteria.auth, level: 0 }]
-  },
-  streamSettings: {
-    method: "hysteria",
-    security: "tls",
-    tlsSettings: {
-      minVersion: "1.3",
-      alpn: ["h3"],
-      certificates: [{
-        certificateFile: cfg.paths.hysteria_cert,
-        keyFile: cfg.paths.hysteria_key
-      }]
-    },
-    hysteriaSettings: {
+def hysteria_inbound:
+  (cfg.inbound.hysteria.up_mbps // 0) as $hy_up
+  | (cfg.inbound.hysteria.down_mbps // 0) as $hy_down
+  | (cfg.inbound.hysteria.congestion // "bbr") as $hy_congestion
+  | (if ($hy_up > 0 or $hy_down > 0) and $hy_congestion == "bbr" then "brutal" else $hy_congestion end) as $eff_congestion
+  | {
+    tag: "HYSTERIA2_IN",
+    listen: "0.0.0.0",
+    port: (cfg.inbound.hysteria.ports | split(",")[0] | split("-")[0] | tonumber),
+    protocol: "hysteria",
+    settings: {
       version: 2,
-      udpIdleTimeout: 60,
-      masquerade: {
-        type: "proxy",
-        url: "https://\(cfg.inbound.hysteria.masquerade)/",
-        rewriteHost: true
+      users: [{ auth: sec.inbound.hysteria.auth, level: 0 }]
+    },
+    streamSettings: {
+      method: "hysteria",
+      security: "tls",
+      tlsSettings: {
+        minVersion: "1.3",
+        alpn: ["h3"],
+        certificates: [{
+          certificateFile: cfg.paths.hysteria_cert,
+          keyFile: cfg.paths.hysteria_key
+        }]
+      },
+      hysteriaSettings: {
+        version: 2,
+        udpIdleTimeout: 60,
+        masquerade: {
+          type: "proxy",
+          url: "https://\(cfg.inbound.hysteria.masquerade)/",
+          rewriteHost: true
+        }
+      },
+      finalmask: {
+        udp: [{
+          type: "salamander",
+          settings: {
+            password: sec.inbound.hysteria.obfs_password
+          }
+        }],
+        quicParams: ({
+          congestion: $eff_congestion,
+          bbrProfile: cfg.inbound.hysteria.bbr_profile,
+          initStreamReceiveWindow: 16777216,
+          maxStreamReceiveWindow: 16777216,
+          initConnectionReceiveWindow: 41943040,
+          maxConnectionReceiveWindow: 41943040
+        }
+        + (if $hy_up > 0 then { brutalUp: "\($hy_up) mbps" } else {} end)
+        + (if $hy_down > 0 then { brutalDown: "\($hy_down) mbps" } else {} end))
       }
     },
-    finalmask: {
-      udp: [{
-        type: "salamander",
-        settings: {
-          password: sec.inbound.hysteria.obfs_password
-        }
-      }],
-      quicParams: {
-        congestion: cfg.inbound.hysteria.congestion,
-        bbrProfile: cfg.inbound.hysteria.bbr_profile,
-        initStreamReceiveWindow: 16777216,
-        maxStreamReceiveWindow: 16777216,
-        initConnectionReceiveWindow: 41943040,
-        maxConnectionReceiveWindow: 41943040
-      }
-    }
-  },
-  sniffing: { enabled: true, destOverride: ["http", "tls", "quic"] }
-};
+    sniffing: { enabled: true, destOverride: ["http", "tls", "quic"] }
+  };
 
 def base_outbounds: [
   { tag: "DIRECT", protocol: "freedom", streamSettings: { sockopt: direct_outbound_sockopt } },

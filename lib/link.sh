@@ -72,7 +72,7 @@ kokoro_link_reality_url() {
 kokoro_link_hysteria_url() {
     kokoro_ensure_state
     [[ "$(kokoro_cfg '.inbound.hysteria.enabled // false')" == "true" ]] || return 0
-    local auth obfs domain ports primary_port encoded_ports interval hop_interval
+    local auth obfs domain ports primary_port encoded_ports interval hop_interval up down speed_params=""
     auth="$(kokoro_sec '.inbound.hysteria.auth')"
     obfs="$(kokoro_sec '.inbound.hysteria.obfs_password')"
     domain="$(kokoro_cfg '.inbound.hysteria.domain')"
@@ -82,16 +82,23 @@ kokoro_link_hysteria_url() {
     encoded_ports="$(jq -rn --arg value "$ports" '$value | @uri')"
     interval="$(kokoro_cfg '.inbound.hysteria.hop_interval')"
     hop_interval="${interval%%-*}"
+    # Invert server caps for client direction: server down = client up, server up = client down.
+    up="${1:-}"
+    down="${2:-}"
+    [[ -n "$up" ]] || up="$(kokoro_cfg '.inbound.hysteria.down_mbps // 0')"
+    [[ -n "$down" ]] || down="$(kokoro_cfg '.inbound.hysteria.up_mbps // 0')"
+    (( up > 0 )) && speed_params+="&upmbps=${up}"
+    (( down > 0 )) && speed_params+="&downmbps=${down}"
     [[ -n "$auth" && -n "$obfs" && -n "$domain" ]] || return 0
-    printf 'hysteria2://%s@%s:%s/?obfs=salamander&obfs-password=%s&sni=%s&mport=%s&port=%s&mportHopInt=%s#kokoro-hysteria2\n' \
+    printf 'hysteria2://%s@%s:%s/?obfs=salamander&obfs-password=%s&sni=%s&mport=%s&port=%s&mportHopInt=%s%s#kokoro-hysteria2\n' \
         "$auth" "$domain" "$primary_port" "$obfs" "$domain" \
-        "$encoded_ports" "$encoded_ports" "$hop_interval"
+        "$encoded_ports" "$encoded_ports" "$hop_interval" "$speed_params"
 }
 
 kokoro_link_hysteria_json() {
     kokoro_ensure_state
     [[ "$(kokoro_cfg '.inbound.hysteria.enabled // false')" == "true" ]] || return 1
-    local auth obfs domain ports primary_port interval congestion profile
+    local auth obfs domain ports primary_port interval congestion profile up down
     auth="$(kokoro_sec '.inbound.hysteria.auth')"
     obfs="$(kokoro_sec '.inbound.hysteria.obfs_password')"
     domain="$(kokoro_cfg '.inbound.hysteria.domain')"
@@ -99,8 +106,16 @@ kokoro_link_hysteria_json() {
     primary_port="${ports%%,*}"
     primary_port="${primary_port%%-*}"
     interval="$(kokoro_cfg '.inbound.hysteria.hop_interval')"
-    congestion="$(kokoro_cfg '.inbound.hysteria.congestion')"
+    congestion="$(kokoro_cfg '.inbound.hysteria.congestion // "bbr"')"
     profile="$(kokoro_cfg '.inbound.hysteria.bbr_profile')"
+    # Invert server caps for client direction: server down = client up, server up = client down.
+    up="${1:-}"
+    down="${2:-}"
+    [[ -n "$up" ]] || up="$(kokoro_cfg '.inbound.hysteria.down_mbps // 0')"
+    [[ -n "$down" ]] || down="$(kokoro_cfg '.inbound.hysteria.up_mbps // 0')"
+    if (( up > 0 || down > 0 )) && [[ "$congestion" == "bbr" ]]; then
+        congestion="brutal"
+    fi
     [[ -n "$auth" && -n "$obfs" && -n "$domain" ]] || return 1
 
     jq -n \
@@ -112,6 +127,8 @@ kokoro_link_hysteria_json() {
         --arg interval "$interval" \
         --arg congestion "$congestion" \
         --arg profile "$profile" \
+        --argjson up "$up" \
+        --argjson down "$down" \
         '{
           log: { loglevel: "warning" },
           policy: {
@@ -181,7 +198,7 @@ kokoro_link_hysteria_json() {
                       }
                     }
                   ],
-                  quicParams: {
+                  quicParams: ({
                     congestion: $congestion,
                     bbrProfile: $profile,
                     initStreamReceiveWindow: 16777216,
@@ -189,7 +206,8 @@ kokoro_link_hysteria_json() {
                     initConnectionReceiveWindow: 41943040,
                     maxConnectionReceiveWindow: 41943040,
                     keepAlivePeriod: 15
-                  }
+                  } + (if $up > 0 then { brutalUp: "\($up) mbps" } else {} end)
+                    + (if $down > 0 then { brutalDown: "\($down) mbps" } else {} end))
                 }
               }
             }
@@ -538,19 +556,37 @@ kokoro_link_xhttp_split_json() {
 }
 
 kokoro_link_round_robin_json() {
-    local strategy="leastPing"
-    if [[ "${1:-}" == --strategy ]]; then
-        [[ $# -ge 2 ]] || kokoro_die "usage: kokoro-xray link --json round-robin [--strategy leastPing|roundRobin] DIRECT_IP UP DOWN"
-        strategy="$2"
-        shift 2
-    fi
-    [[ $# == 3 ]] ||
-        kokoro_die "usage: kokoro-xray link --json round-robin [--strategy leastPing|roundRobin] DIRECT_IP UP DOWN"
+    local strategy="leastPing" hy_up="" hy_down=""
+    local -a pos=()
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --strategy)
+                [[ $# -ge 2 ]] || kokoro_die "usage: kokoro-xray link --json round-robin [--strategy leastPing|roundRobin] [--up SPEED] [--down SPEED] DIRECT_IP UP DOWN"
+                strategy="$2"
+                shift 2
+                ;;
+            --up)
+                [[ $# -ge 2 ]] || kokoro_die "missing value for --up"
+                hy_up="$(kokoro_hysteria_parse_mbps "$2")" ||
+                    kokoro_die "invalid --up speed: $2 (use 0, 100, 100mbps, 1gbps, ...)"
+                shift 2
+                ;;
+            --down)
+                [[ $# -ge 2 ]] || kokoro_die "missing value for --down"
+                hy_down="$(kokoro_hysteria_parse_mbps "$2")" ||
+                    kokoro_die "invalid --down speed: $2 (use 0, 100, 100mbps, 1gbps, ...)"
+                shift 2
+                ;;
+            *) pos+=("$1"); shift ;;
+        esac
+    done
+    [[ "${#pos[@]}" == 3 ]] ||
+        kokoro_die "usage: kokoro-xray link --json round-robin [--strategy leastPing|roundRobin] [--up SPEED] [--down SPEED] DIRECT_IP UP DOWN"
     local direct split hy2
-    hy2="$(kokoro_link_hysteria_json)" ||
+    hy2="$(kokoro_link_hysteria_json "$hy_up" "$hy_down")" ||
         kokoro_die "round robin requires an enabled Hysteria2 profile"
-    direct="$(kokoro_link_xhttp_split_json "direct-h2=$1")" || return 1
-    split="$(kokoro_link_xhttp_split_json "$2" "$3")" || return 1
+    direct="$(kokoro_link_xhttp_split_json "direct-h2=${pos[0]}")" || return 1
+    split="$(kokoro_link_xhttp_split_json "${pos[1]}" "${pos[2]}")" || return 1
     bash "${KOKORO_ROOT}/tools/xhttp-round-robin.sh" --strategy "$strategy" \
         <(printf '%s\n' "$direct") <(printf '%s\n' "$split") <(printf '%s\n' "$hy2")
 }
@@ -631,6 +667,7 @@ kokoro_link_apply_tun() {
 
 kokoro_link_show() {
     local show_qr=false json_profile="" tun_mode=false tun_auto_dns=true profile_json=""
+    local hy_up="" hy_down=""
     local -a json_args=()
     local reality_url tls_url hysteria_url
 
@@ -639,6 +676,18 @@ kokoro_link_show() {
             --qr) show_qr=true; shift ;;
             --tun) tun_mode=true; tun_auto_dns=true; shift ;;
             --tun-no-dns) tun_mode=true; tun_auto_dns=false; shift ;;
+            --up)
+                [[ $# -ge 2 ]] || kokoro_die "missing value for --up"
+                hy_up="$(kokoro_hysteria_parse_mbps "$2")" ||
+                    kokoro_die "invalid --up speed: $2 (use 0, 100, 100mbps, 1gbps, ...)"
+                shift 2
+                ;;
+            --down)
+                [[ $# -ge 2 ]] || kokoro_die "missing value for --down"
+                hy_down="$(kokoro_hysteria_parse_mbps "$2")" ||
+                    kokoro_die "invalid --down speed: $2 (use 0, 100, 100mbps, 1gbps, ...)"
+                shift 2
+                ;;
             --json)
                 case "${2:-}" in
                     xhttp-split|round-robin)
@@ -648,6 +697,18 @@ kokoro_link_show() {
                             case "$1" in
                                 --tun) tun_mode=true; tun_auto_dns=true; shift ;;
                                 --tun-no-dns) tun_mode=true; tun_auto_dns=false; shift ;;
+                                --up)
+                                    [[ $# -ge 2 ]] || kokoro_die "missing value for --up"
+                                    hy_up="$(kokoro_hysteria_parse_mbps "$2")" ||
+                                        kokoro_die "invalid --up speed: $2 (use 0, 100, 100mbps, 1gbps, ...)"
+                                    shift 2
+                                    ;;
+                                --down)
+                                    [[ $# -ge 2 ]] || kokoro_die "missing value for --down"
+                                    hy_down="$(kokoro_hysteria_parse_mbps "$2")" ||
+                                        kokoro_die "invalid --down speed: $2 (use 0, 100, 100mbps, 1gbps, ...)"
+                                    shift 2
+                                    ;;
                                 *) json_args+=("$1"); shift ;;
                             esac
                         done
@@ -670,16 +731,18 @@ kokoro_link_show() {
 kokoro-xray link — proxy share URLs
 
 Usage:
-  kokoro-xray link
-  kokoro-xray link --qr
-  kokoro-xray link --json [tls|reality|hysteria] [--tun|--tun-no-dns]
+  kokoro-xray link [--up SPEED] [--down SPEED]
+  kokoro-xray link --qr [--up SPEED] [--down SPEED]
+  kokoro-xray link --json [tls|reality|hysteria] [--up SPEED] [--down SPEED] [--tun|--tun-no-dns]
   kokoro-xray link --json xhttp-split UP [DOWN] [--tun|--tun-no-dns]
-  kokoro-xray link --json round-robin [--strategy leastPing|roundRobin] DIRECT_IP UP DOWN [--tun|--tun-no-dns]
+  kokoro-xray link --json round-robin [--strategy leastPing|roundRobin] [--up SPEED] [--down SPEED] DIRECT_IP UP DOWN [--tun|--tun-no-dns]
 
 Options:
   --qr                    Print terminal QR codes (requires qrencode)
   --json [tls|reality|hysteria]
                           Print a full Xray client JSON profile
+  --up SPEED              Override Hysteria2 client upload speed (Mbps, or 100m/1gbps/0)
+  --down SPEED            Override Hysteria2 client download speed (Mbps, or 100m/1gbps/0)
   --tun                   Add native Linux TUN inbound + DNS rules to JSON export
   --tun-no-dns            Same as --tun with autoSystemDnsToGateway=false
   UP / DOWN               reality=IP, direct-h2=IP, cdn-h2[=IP], or cdn-h3[=IP]
@@ -700,7 +763,11 @@ EOF
             profile_json="$(kokoro_link_xhttp_split_json "${json_args[@]}")" || return $?
             ;;
         round-robin)
-            profile_json="$(kokoro_link_round_robin_json "${json_args[@]}")" || return $?
+            local -a rr_args=()
+            [[ -n "$hy_up" ]] && rr_args+=(--up "$hy_up")
+            [[ -n "$hy_down" ]] && rr_args+=(--down "$hy_down")
+            rr_args+=("${json_args[@]}")
+            profile_json="$(kokoro_link_round_robin_json "${rr_args[@]}")" || return $?
             ;;
         tls)
             profile_json="$(kokoro_link_tls_json)" ||
@@ -711,7 +778,7 @@ EOF
                 kokoro_die "reality profile is unavailable for current mode"
             ;;
         hysteria)
-            profile_json="$(kokoro_link_hysteria_json)" ||
+            profile_json="$(kokoro_link_hysteria_json "$hy_up" "$hy_down")" ||
                 kokoro_die "hysteria profile is unavailable"
             ;;
     esac
@@ -727,7 +794,7 @@ EOF
 
     reality_url="$(kokoro_link_reality_url)"
     tls_url="$(kokoro_link_tls_url)"
-    hysteria_url="$(kokoro_link_hysteria_url)"
+    hysteria_url="$(kokoro_link_hysteria_url "$hy_up" "$hy_down")"
     if [[ "$(kokoro_cfg '.inbound.xhttp_split')" == true ]]; then
         kokoro_warn "REALITY share URL unavailable in split mode; use link --json reality"
     fi

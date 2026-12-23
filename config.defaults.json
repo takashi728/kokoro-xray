@@ -27,7 +27,9 @@
       "hop_interval": "10-20",
       "masquerade": "www.cloudflare.com",
       "congestion": "bbr",
-      "bbr_profile": "aggressive"
+      "bbr_profile": "aggressive",
+      "up_mbps": 0,
+      "down_mbps": 0
     }
   },
   "caddy": {

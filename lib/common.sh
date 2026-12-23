@@ -284,6 +284,97 @@ kokoro_caddy_required() {
        "$(kokoro_cfg '.inbound.hysteria.enabled // false')" == "true" ]]
 }
 
+kokoro_hysteria_parse_mbps() {
+    local raw="${1:-}" num unit val
+    raw="$(printf '%s' "$raw" | tr -d '[:space:]')"
+    raw="${raw,,}"
+    [[ -n "$raw" ]] || return 1
+    if [[ "$raw" =~ ^([0-9]+)(m|mb|mbps|g|gb|gbps)?$ ]]; then
+        num="${BASH_REMATCH[1]}"
+        unit="${BASH_REMATCH[2]:-}"
+        # Strip leading zeros before arithmetic to avoid octal parsing and overflow.
+        val="${num#"${num%%[!0]*}"}"
+        if [[ -z "$val" ]]; then
+            printf '0\n'
+            return 0
+        fi
+        case "$unit" in
+            ""|m|mb|mbps)
+                (( ${#val} <= 6 && 10#$val <= 100000 )) || return 1
+                printf '%d\n' "$(( 10#$val ))"
+                ;;
+            g|gb|gbps)
+                (( ${#val} <= 3 && 10#$val <= 100 )) || return 1
+                printf '%d\n' "$(( 10#$val * 1000 ))"
+                ;;
+            *) return 1 ;;
+        esac
+        return 0
+    fi
+    return 1
+}
+
+kokoro_hysteria_speed_cli() {
+    local usage="usage: kokoro-xray hysteria speed [--up SPEED] [--down SPEED] | reset"
+    kokoro_need_root
+    [[ "${1:-}" == "speed" ]] || kokoro_die "$usage"
+    shift
+    [[ $# -gt 0 ]] || kokoro_die "$usage"
+
+    if [[ "$1" == "reset" ]]; then
+        [[ $# -eq 1 ]] || kokoro_die "$usage"
+        kokoro_cfg_set '.inbound.hysteria.up_mbps' '0'
+        kokoro_cfg_set '.inbound.hysteria.down_mbps' '0'
+        kokoro_cfg_set_str '.inbound.hysteria.congestion' 'bbr'
+        kokoro_log "saved; run kokoro-xray apply to activate"
+        return 0
+    fi
+
+    local has_up=false has_down=false up_val="" down_val=""
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --up)
+                [[ $# -ge 2 ]] || kokoro_die "$usage"
+                up_val="$(kokoro_hysteria_parse_mbps "$2")" ||
+                    kokoro_die "invalid Hysteria2 upload speed: $2 (use 0, 100, 100mbps, 1gbps, ...)"
+                has_up=true
+                shift 2
+                ;;
+            --down)
+                [[ $# -ge 2 ]] || kokoro_die "$usage"
+                down_val="$(kokoro_hysteria_parse_mbps "$2")" ||
+                    kokoro_die "invalid Hysteria2 download speed: $2 (use 0, 100, 100mbps, 1gbps, ...)"
+                has_down=true
+                shift 2
+                ;;
+            *) kokoro_die "$usage" ;;
+        esac
+    done
+
+    [[ "$has_up" == "true" || "$has_down" == "true" ]] || kokoro_die "$usage"
+
+    local eff_up eff_down
+    if [[ "$has_up" == "true" ]]; then
+        kokoro_cfg_set '.inbound.hysteria.up_mbps' "$up_val"
+        eff_up="$up_val"
+    else
+        eff_up="$(kokoro_cfg '.inbound.hysteria.up_mbps // 0')"
+    fi
+    if [[ "$has_down" == "true" ]]; then
+        kokoro_cfg_set '.inbound.hysteria.down_mbps' "$down_val"
+        eff_down="$down_val"
+    else
+        eff_down="$(kokoro_cfg '.inbound.hysteria.down_mbps // 0')"
+    fi
+
+    if (( eff_up > 0 || eff_down > 0 )); then
+        kokoro_cfg_set_str '.inbound.hysteria.congestion' 'brutal'
+    else
+        kokoro_cfg_set_str '.inbound.hysteria.congestion' 'bbr'
+    fi
+    kokoro_log "saved; run kokoro-xray apply to activate"
+}
+
 kokoro_load_i18n() {
     local lang file
     lang="$(kokoro_cfg '.language')"

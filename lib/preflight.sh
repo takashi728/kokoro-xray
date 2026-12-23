@@ -103,13 +103,14 @@ kokoro_preflight_edge() {
 }
 
 kokoro_preflight_hysteria() {
-    local cdn="${1:-}" domain email ports interval masquerade cert key item from to
+    local cdn="${1:-}" domain email ports interval masquerade congestion item from to
     local -a items
     domain="$(kokoro_cfg '.inbound.hysteria.domain' | tr '[:upper:]' '[:lower:]')"
     email="$(kokoro_cfg '.inbound.hysteria.acme_email')"
     ports="$(kokoro_cfg '.inbound.hysteria.ports')"
     interval="$(kokoro_cfg '.inbound.hysteria.hop_interval')"
     masquerade="$(kokoro_cfg '.inbound.hysteria.masquerade' | tr '[:upper:]' '[:lower:]')"
+    congestion="$(kokoro_cfg '.inbound.hysteria.congestion // "bbr"')"
 
     [[ "$domain" =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$ ]] ||
         kokoro_die "invalid Hysteria2 domain: $domain"
@@ -117,6 +118,24 @@ kokoro_preflight_hysteria() {
     [[ "$masquerade" =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$ ]] ||
         kokoro_die "invalid Hysteria2 masquerade domain: $masquerade"
     [[ "$domain" != "$masquerade" ]] || kokoro_die "Hysteria2 masquerade must be a different domain"
+    case "$congestion" in
+        bbr|brutal|force-brutal|reno) ;;
+        *) kokoro_die "invalid Hysteria2 congestion: $congestion" ;;
+    esac
+
+    jq -e '
+        (if .inbound.hysteria.up_mbps == null then 0 else .inbound.hysteria.up_mbps end) as $up
+        | ($up | type == "number" and floor == . and . >= 0 and . <= 100000)
+          and (($up | tostring) | test("^[0-9]+$"))
+    ' "${KOKORO_CONFIG}" >/dev/null 2>&1 ||
+        kokoro_die "invalid Hysteria2 up_mbps (must be integer 0..100000)"
+    jq -e '
+        (if .inbound.hysteria.down_mbps == null then 0 else .inbound.hysteria.down_mbps end) as $down
+        | ($down | type == "number" and floor == . and . >= 0 and . <= 100000)
+          and (($down | tostring) | test("^[0-9]+$"))
+    ' "${KOKORO_CONFIG}" >/dev/null 2>&1 ||
+        kokoro_die "invalid Hysteria2 down_mbps (must be integer 0..100000)"
+
     [[ "$ports" == *,* || "$ports" == *-* ]] || kokoro_die "Hysteria2 port hopping requires multiple UDP ports"
 
     IFS=',' read -ra items <<<"$ports"

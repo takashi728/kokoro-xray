@@ -74,8 +74,22 @@ kokoro_health() {
             echo "raw TLS:  TLS + Vision; VLESS payload encryption off (fallback requirement)"
         fi
         if [[ "$(kokoro_cfg '.inbound.hysteria.enabled // false')" == "true" ]]; then
+            local hy_up hy_down hy_congestion hy_up_label hy_down_label
+            hy_up="$(kokoro_cfg '.inbound.hysteria.up_mbps // 0')"
+            hy_down="$(kokoro_cfg '.inbound.hysteria.down_mbps // 0')"
+            hy_congestion="$(kokoro_cfg '.inbound.hysteria.congestion // "bbr"')"
             echo "hy2 domain: $(kokoro_cfg '.inbound.hysteria.domain')"
             echo "hy2 ports:  $(kokoro_cfg '.inbound.hysteria.ports')/udp"
+            if (( hy_up > 0 || hy_down > 0 )); then
+                [[ "$hy_congestion" == "bbr" ]] && hy_congestion="brutal"
+                hy_up_label="auto"
+                hy_down_label="auto"
+                (( hy_up > 0 )) && hy_up_label="${hy_up}Mbps"
+                (( hy_down > 0 )) && hy_down_label="${hy_down}Mbps"
+                echo "hy2 speed:  up=${hy_up_label} down=${hy_down_label} (${hy_congestion})"
+            else
+                echo "hy2 speed:  auto (${hy_congestion})"
+            fi
         fi
         if kokoro_caddy_required; then
             echo "caddy:    $(systemctl is-active caddy 2>/dev/null || echo unknown)"
