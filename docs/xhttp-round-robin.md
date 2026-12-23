@@ -12,6 +12,7 @@ Replace the example addresses with reachable VPS IPs. The first argument
 selects the standalone direct H2 route in `stream-one` mode. The next two
 arguments are the [split upload and download legs](xhttp-split.md#export-a-profile).
 Use `cdn-h2=IP` to pin a measured Cloudflare address while preserving TLS SNI.
+Append `--tun` (or `--tun-no-dns` without `systemd-resolved`) to enable native Linux TUN mode in the exported JSON.
 
 By default the balancer uses **`leastPing`** so Xray's concurrent observatory
 routes new connections to the fastest healthy path instead of sending a third

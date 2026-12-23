@@ -101,7 +101,27 @@ CDN プロキシや上り・下り分離（split）を使う場合は `xhttp` �
 2. `sudo kokoro-xray edge` で `xhttp` と `tls` を選び、HTTPS が通ることを確認するにゃ。
 3. **Proxied**（オレンジ雲）と **Full (strict)** SSL/TLS を有効にするにゃ。他ルールがキャッシュを強制する場合のみ **Bypass cache** を追加するにゃ。
 
-split 構成やラウンドロビンの詳細は [docs/xhttp-split.md](docs/xhttp-split.md) と [docs/xhttp-round-robin.md](docs/xhttp-round-robin.md) を見てねにゃ。
+**上り・下り分離 (split) とマルチパスバランシング:**
+
+上り・下りを別経路（`cdn-h2[=IP]`、`cdn-h3[=IP]`、`direct-h2=IP`、`reality=IP`）に分けられるにゃ:
+
+```bash
+# REALITY + CDN 混在バックエンド（`both` モード + Caddy L4 が必要）
+sudo kokoro-xray xhttp-split on
+sudo kokoro-xray apply
+
+# 任意の専用 split サブドメイン
+sudo kokoro-xray xhttp-split domain split.example.net
+sudo kokoro-xray apply
+
+# split プロファイル出力（1 つ目が上り、2 つ目が下り）
+sudo kokoro-xray link --json xhttp-split cdn-h2 reality=2001:db8::42 > split.json
+
+# HY2 + direct XHTTP + split XHTTP の統合バランサ出力（デフォルト: leastPing）
+sudo kokoro-xray link --json round-robin 192.0.2.42 cdn-h2 direct-h2=2001:db8::42 > balanced.json
+```
+
+経路マトリクスや Cloudflare DNS ヘルパー（`tools/cf-xhttp-dns.sh`）の詳細は [docs/xhttp-split.md](docs/xhttp-split.md)、バランシングの詳細は [docs/xhttp-round-robin.md](docs/xhttp-round-robin.md) を見てねにゃ。
 
 ### Hysteria2
 
@@ -125,6 +145,7 @@ kokoro-xray link
 | TLS Xray JSON | `kokoro-xray link --json tls` |
 | Hysteria2 Xray JSON（全ホップ範囲） | `kokoro-xray link --json hysteria` |
 | XHTTP split Xray JSON | `kokoro-xray link --json xhttp-split <UP> [DOWN]` |
+| マルチパスバランサ JSON（HY2 + direct + split） | `kokoro-xray link --json round-robin <DIRECT_IP> <UP> <DOWN>` |
 | Linux TUN モード付き JSON | 任意の `--json` に `--tun`（`systemd-resolved` なしは `--tun-no-dns`）を追加 |
 
 - `raw` は共有 URL では `type=tcp`、ネイティブ JSON では `network: "raw"` として出力されるにゃ。
@@ -171,7 +192,7 @@ sudo kokoro-xray apply
 | `exit [--keep-secrets]` | エグジットノードをインストールまたは更新 |
 | `apply` | 設定をレンダリング、検証し、サービスをリロード |
 | `pair` | エッジ/エグジット間の WireGuard ピア情報を交換 |
-| `link [--json tls\|reality\|hysteria\|xhttp-split] [--tun]` | 共有リンクまたは Xray JSON を出力 |
+| `link [--json tls\|reality\|hysteria\|xhttp-split\|round-robin] [--tun]` | 共有リンクまたは Xray JSON を出力 |
 | `xhttp-split on\|off\|domain NAME` | XHTTP split の切替・split ドメイン設定 |
 | `outbound-proxy` | カスタム送信プロキシの追加・編集・削除 |
 | `status` | サービスと設定のステータスを表示 |

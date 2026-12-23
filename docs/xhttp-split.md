@@ -1,113 +1,90 @@
-# XHTTP split upload and download
+# XHTTP Split Upload and Download
 
-Experimental. Use Xray-core v26.11.9 on both ends. Import the full custom
-Xray JSON in v2rayN; ordinary share links do not carry download settings.
+Requires **Xray-core `v26.11.9+`** (`v26.12.22+` flat outbound `settings` supported) on both ends. Import the full custom Xray JSON in v2rayN or standalone Xray; ordinary share URLs cannot carry `downloadSettings`.
 
-Split chooses one route for upload payload and another for download payload.
-Both still need two-way connectivity. If either leg fails, the session fails.
-This is a route experiment, not a guarantee against blocking.
+Split mode routes upload and download payloads over separate legs. Both legs require two-way reachability; if either fails, the session fails.
 
-## Set up the edge
+## Edge Setup
 
-On a fresh edge, run `sudo kokoro-xray edge` and choose **xhttp**. Use
-**tls** for CDN only, **reality** for direct only, or **both** for mixed
-profiles. For an existing XHTTP edge in the right mode, skip the wizard.
+On a fresh edge, run `sudo kokoro-xray edge` and choose `xhttp`:
 
-For a CDN leg, issue the origin certificate with the TLS domain DNS-only
-first. Then enable Cloudflare proxying and **Full (strict)**. Keep HTTP/2
-to Origin on. For `cdn-h3`, enable Cloudflare HTTP/3 too. H3 ends at the
-Cloudflare edge. Do not open UDP 443 at the origin for this; existing HY2
-can keep its UDP port. Keep a separate H2 profile for clients whose UDP path
-doesn't work. [Cloudflare HTTP/3](https://developers.cloudflare.com/speed/optimization/protocol/http3/)
+- **`tls`**: CDN legs only
+- **`reality`**: direct REALITY legs only
+- **`both`**: mixed CDN + REALITY legs
 
-### Add a separate Cloudflare name with `cf`
+### Cloudflare Prerequisites
 
-Keep Cloudflare credentials on the operator machine. Use a new subdomain
-in an active zone that already uses Full (strict):
+1. Issue the origin certificate with the TLS domain **DNS-only** first.
+2. Enable **Proxied** (orange cloud) with **Full (strict)** SSL/TLS and keep **HTTP/2 to Origin** on.
+3. For `cdn-h3`, enable [Cloudflare HTTP/3](https://developers.cloudflare.com/speed/optimization/protocol/http3/). HTTP/3 terminates at Cloudflare's edge — do not open UDP `443` at the origin for it. Keep a `cdn-h2` profile for networks that block UDP.
+
+### Dedicated Split Subdomain (Optional)
+
+Run the DNS helper from an operator machine against an active zone already using **Full (strict)**:
 
 ```bash
+# 1. Create DNS-only A/AAAA record (operator machine)
 bash tools/cf-xhttp-dns.sh prepare example.net split.example.net 192.0.2.42
-```
 
-On the VPS, add the name without replacing the existing TLS or HY2 name:
-
-```bash
+# 2. Register the alias on the VPS without replacing TLS/HY2 domains
 sudo kokoro-xray xhttp-split domain split.example.net
 sudo kokoro-xray apply
-```
 
-When Caddy serves a valid origin certificate, run on the operator machine:
-
-```bash
+# 3. Once Caddy serves a valid origin cert, enable proxying (operator machine)
 bash tools/cf-xhttp-dns.sh proxy example.net split.example.net 192.0.2.42
 ```
 
-The helper manages one A or AAAA record, verifies origin HTTPS before
-proxying, and refuses to overwrite unrelated records. It does not change
-zone settings or touch HY2 DNS. To remove the VPS alias, set
-`xhttp-split domain ""` and apply; manage the DNS record separately.
+`cf-xhttp-dns.sh` manages one A/AAAA record, verifies origin HTTPS before proxying, and refuses to overwrite unrelated records. To remove the alias on the VPS, run `sudo kokoro-xray xhttp-split domain ""` and `sudo kokoro-xray apply`.
 
-### Mix REALITY and TLS
+### Mixed REALITY + TLS Backend
 
-For mixed REALITY and CDN legs only, enable the shared XHTTP backend:
+To combine `reality` and CDN legs, enable the shared XHTTP backend (requires `both` mode with Caddy L4 and distinct REALITY SNI, TLS, and HY2 domains):
 
 ```bash
 sudo kokoro-xray xhttp-split on
 sudo kokoro-xray apply
 ```
 
-This requires **both** mode with Caddy L4. The REALITY server name must
-differ from the TLS domain and any HY2 domain. The REALITY target stays
-in place. Both entrances now reach the same loopback XHTTP listener, so no
-new public ports are needed. The backend ignores forwarded client IPs in
-this mode. TLS XHTTP JSON stays compatible; **re-export existing REALITY
-JSON** after switching because it now uses the shared padding settings.
-REALITY share URLs are unavailable while split mode is on.
+Both entrances route to the same loopback XHTTP listener (`127.0.0.1:8444`) with forwarded client IPs ignored. Existing TLS JSON remains compatible; **re-export REALITY JSON** afterward to pick up the shared padding settings. REALITY share URLs are disabled while split mode is on.
 
-To revert, run `sudo kokoro-xray xhttp-split off` and
-`sudo kokoro-xray apply`, then re-export the old-style REALITY JSON.
-Turn split off before changing this edge to RAW or a single inbound mode.
-Keep a known-good unsplit CDN profile while testing.
+To revert, run `sudo kokoro-xray xhttp-split off && sudo kokoro-xray apply`, then re-export REALITY JSON. Turn split off before switching the edge to `raw` or a single-inbound mode.
 
-## Export a profile
+## Export a Profile
 
 ```bash
 umask 077
 sudo kokoro-xray link --json xhttp-split cdn-h2 reality=2001:db8::42 > split.json
 ```
 
-Upload comes first. Omit the second leg for an unsplit baseline. Replace
-documentation IPs below with measured, reachable addresses. Do not paste
-the generated file into chat or commit it; it contains credentials.
+The first argument is **upload**, the second is **download** (omit the second for an unsplit baseline). Append `--tun` (or `--tun-no-dns` without `systemd-resolved`) to enable native Linux TUN mode in the exported JSON. Replace example IPs with reachable addresses and keep the output owner-only (it contains credentials).
 
-- `cdn-h2` or `cdn-h3` dials the split hostname if configured, otherwise the
-  existing TLS hostname. Optional `=IP` pins the edge IP while retaining
-  the configured TLS SNI and HTTP Host. Uses `packet-up` (`scMinPostsIntervalMs: 1`)
-  for CDN compatibility.
-- `direct-h2=IP` dials the origin directly over TLS using the original TLS
-  hostname for SNI and Host. Uses `stream-one` when unsplit and `stream-up`
-  when paired as the upload leg of a split profile to avoid unnecessary
-  `packet-up` chunking.
-- `reality=IP` dials the origin directly. Use an IPv4 literal or an
-  unbracketed IPv6 literal.
-- All XHTTP exports use high-BDP XMUX settings (`maxConcurrency: "8-16"`,
-  `hKeepAlivePeriod: 30`), strip uplink-only fields from `downloadSettings`,
-  and enable Caddy `flush_interval -1` with 64 KiB h2c transport buffers on
-  both primary and split sites.
+### Leg Types
 
-| Route case | Arguments after `--json xhttp-split` |
+| Leg | Target & SNI/Host | XHTTP Mode |
+| --- | --- | --- |
+| `cdn-h2[=IP]` | Split domain if set, else TLS domain (`=IP` pins edge IP, keeps SNI/Host) | `auto` (`packet-up`, `scMinPostsIntervalMs: 1`) |
+| `cdn-h3[=IP]` | Same as `cdn-h2` over HTTP/3 (ALPN `h3`) | `auto` (`packet-up`, `scMinPostsIntervalMs: 1`) |
+| `direct-h2=IP` | Origin IP directly over TLS using the original TLS domain as SNI/Host | `stream-one` (unsplit) / `stream-up` (split upload) |
+| `reality=IP` | Origin IP directly (IPv4 or unbracketed IPv6 literal) | `auto` (`downloadSettings` strips uplink-only fields) |
+
+All XHTTP exports use high-BDP XMUX defaults (`maxConcurrency: "8-16"`, `hKeepAlivePeriod: 30`), and Caddy enables `flush_interval -1` with 64 KiB `h2c` buffers on both primary and split sites.
+
+### Route Selection Matrix
+
+| Network condition | Arguments after `--json xhttp-split` |
 | --- | --- |
-| 1. Direct v4 and v6 both poor | `cdn-h2` baseline, compare `cdn-h3`, then `cdn-h2 cdn-h3` and `cdn-h3 cdn-h2` if one directional result differs. |
-| 2. Weak v4, premium v6 both ways | `reality=2001:db8::42` first. Keep `cdn-h2` or `cdn-h3` as a separate alternative for v4-only clients or degraded v6. |
-| 3. Usable v4 upload, premium v6 download | Compare `reality=192.0.2.42 reality=2001:db8::42` with `cdn-h2 reality=2001:db8::42` and `cdn-h3 reality=2001:db8::42`. |
-| 4. Premium v6 upload, usable v4 download | Compare `reality=2001:db8::42 reality=192.0.2.42` with `reality=2001:db8::42 cdn-h2` and `reality=2001:db8::42 cdn-h3`. |
+| Direct v4 and v6 both poor | `cdn-h2`, compare `cdn-h3`, then `cdn-h2 cdn-h3` or `cdn-h3 cdn-h2` |
+| Weak v4, strong v6 both ways | `reality=2001:db8::42` (keep `cdn-h2` / `cdn-h3` as fallback) |
+| Usable v4 upload, strong v6 download | `reality=192.0.2.42 reality=2001:db8::42`, `cdn-h2 reality=2001:db8::42`, or `cdn-h3 reality=2001:db8::42` |
+| Strong v6 upload, usable v4 download | `reality=2001:db8::42 reality=192.0.2.42`, `reality=2001:db8::42 cdn-h2`, or `reality=2001:db8::42 cdn-h3` |
+
+For multi-path balancing across Hysteria2, direct XHTTP, and split XHTTP, see [xhttp-round-robin.md](xhttp-round-robin.md).
 
 ## Testing
 
-Run `XRAY_BIN=/path/to/xray bash tests/xhttp-split.sh` to check the rendered
-profiles. With Caddy L4, Node.js, and curl with HTTP/2 and HTTP/3, run
-`CADDY_BIN=/path/to/caddy bash tests/xhttp-split-integration.sh` for a
-loopback payload test with an emulated CDN.
+```bash
+XRAY_BIN=/path/to/xray bash tests/xhttp-split.sh
+CADDY_BIN=/path/to/caddy bash tests/xhttp-split-integration.sh
+```
 
-For an optional client-side profile that balances HY2, direct XHTTP, and
-split XHTTP, see the [multi-path balancer guide](xhttp-round-robin.md).
+`tests/xhttp-split.sh` validates rendered server configs and exported profile matrices. `tests/xhttp-split-integration.sh` runs a loopback payload test with Caddy L4, Node.js, and `curl` (HTTP/2 and HTTP/3).

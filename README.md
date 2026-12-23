@@ -97,7 +97,27 @@ Choose `xhttp` during setup to support CDN proxying and split upload/download le
 2. Run `sudo kokoro-xray edge`, select `xhttp` and `tls`, enter the hostname, and verify HTTPS works.
 3. Enable **Proxied** (orange cloud) with **Full (strict)** SSL/TLS. Add a **Bypass cache** rule for the hostname or XHTTP path only if another rule forces caching.
 
-For split upload/download (`xhttp-split`) and multi-path client balancing, see [docs/xhttp-split.md](docs/xhttp-split.md) and [docs/xhttp-round-robin.md](docs/xhttp-round-robin.md).
+**Split upload/download & multi-path balancing:**
+
+Split mode routes upload and download payloads over separate legs (`cdn-h2[=IP]`, `cdn-h3[=IP]`, `direct-h2=IP`, `reality=IP`):
+
+```bash
+# Mixed REALITY + CDN backend (requires `both` mode with Caddy L4)
+sudo kokoro-xray xhttp-split on
+sudo kokoro-xray apply
+
+# Optional dedicated CDN split subdomain
+sudo kokoro-xray xhttp-split domain split.example.net
+sudo kokoro-xray apply
+
+# Export split profile (upload first, optional download second)
+sudo kokoro-xray link --json xhttp-split cdn-h2 reality=2001:db8::42 > split.json
+
+# Export combined HY2 + direct XHTTP + split XHTTP balancer (default: leastPing)
+sudo kokoro-xray link --json round-robin 192.0.2.42 cdn-h2 direct-h2=2001:db8::42 > balanced.json
+```
+
+See [docs/xhttp-split.md](docs/xhttp-split.md) for the full leg matrix and Cloudflare DNS helper (`tools/cf-xhttp-dns.sh`), and [docs/xhttp-round-robin.md](docs/xhttp-round-robin.md) for balancing options.
 
 ### Hysteria2
 
@@ -130,6 +150,7 @@ Toggling encryption invalidates old client profiles; re-export links/JSON afterw
 | TLS Xray JSON | `kokoro-xray link --json tls` |
 | Hysteria2 Xray JSON (full hop range) | `kokoro-xray link --json hysteria` |
 | XHTTP split Xray JSON | `kokoro-xray link --json xhttp-split <UP> [DOWN]` |
+| Multi-path balancer JSON (HY2 + direct + split) | `kokoro-xray link --json round-robin <DIRECT_IP> <UP> <DOWN>` |
 | Any JSON profile with Linux TUN mode | Add `--tun` (or `--tun-no-dns` without `systemd-resolved`) |
 
 - `raw` exports as `type=tcp` in share URLs and `network: "raw"` in native Xray JSON.
@@ -178,7 +199,7 @@ Use `KOKORO_PUBLIC_ADDRESS` to override public IPv4 detection.
 | `exit [--keep-secrets]` | Install or update exit node |
 | `apply` | Render, validate, and reload services |
 | `pair` | Exchange edge/exit WireGuard peer info |
-| `link [--json tls\|reality\|hysteria\|xhttp-split] [--tun]` | Print share links or Xray JSON profile |
+| `link [--json tls\|reality\|hysteria\|xhttp-split\|round-robin] [--tun]` | Print share links or Xray JSON profile |
 | `xhttp-split on\|off\|domain NAME` | Toggle XHTTP split mode or set split domain |
 | `outbound-proxy` | Add, edit, or remove custom outbound proxy |
 | `status` | Show service and config status |
