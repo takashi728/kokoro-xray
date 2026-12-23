@@ -209,7 +209,7 @@ def proxy_domain_strategy:
   if any(outbound_proxy.domains[]?; startswith("geoip:")) then "IPOnDemand" else "IPIfNonMatch" end;
 
 def exit_tor_outbound: if cfg.tor.enabled then
-  [{ tag: "TOR", protocol: "socks", settings: { servers: [{ address: "127.0.0.1", port: cfg.tor.socks_port }] } }]
+  [{ tag: "TOR", protocol: "socks", settings: { address: "127.0.0.1", port: cfg.tor.socks_port } }]
 else [] end;
 
 def wg_outbound: if cfg.multinode.enabled then

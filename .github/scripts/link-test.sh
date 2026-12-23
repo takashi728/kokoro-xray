@@ -26,7 +26,7 @@ reality="$(kokoro_link_reality_url | tr -d '\n')"
 
 reality_json="$(kokoro_link_show --json reality)"
 printf '%s\n' "$reality_json" | jq -e '.outbounds[0].tag == "kokoro-reality"' >/dev/null
-printf '%s\n' "$reality_json" | jq -e '.outbounds[0].settings.vnext[0].address == "203.0.113.10"' >/dev/null
+printf '%s\n' "$reality_json" | jq -e '.outbounds[0].settings.address == "203.0.113.10" and (.outbounds[0].settings | has("vnext") | not)' >/dev/null
 printf '%s\n' "$reality_json" | jq -e '.outbounds[0].streamSettings.network == "xhttp"' >/dev/null
 printf '%s\n' "$reality_json" | jq -e '.outbounds[0].streamSettings.security == "reality"' >/dev/null
 printf '%s\n' "$reality_json" | jq -e '.outbounds[0].streamSettings.realitySettings.serverName == "www.cloudflare.com"' >/dev/null
@@ -39,7 +39,7 @@ printf '%s\n' "$reality_json" | jq -e --argjson xmux "$expected_xmux" '
 ' >/dev/null
 printf '%s\n' "$reality_json" | jq -e '.policy.levels["0"] == {handshake: 4, connIdle: 300, bufferSize: 512}' >/dev/null
 printf '%s\n' "$reality_json" | jq -e 'all(.inbounds[]; .sniffing.enabled == true and .sniffing.routeOnly == true)' >/dev/null
-printf '%s\n' "$reality_json" | jq -e --arg encryption "$expected_encryption" '.outbounds[0].settings.vnext[0].users[0].encryption == $encryption' >/dev/null
+printf '%s\n' "$reality_json" | jq -e --arg encryption "$expected_encryption" '.outbounds[0].settings.encryption == $encryption' >/dev/null
 printf '%s\n' "$reality_json" | jq -e '.routing.rules[-1].outboundTag == "kokoro-reality"' >/dev/null
 
 if command -v xray >/dev/null 2>&1; then
@@ -66,7 +66,7 @@ printf '%s\n' "$tls_json" | jq -e '.outbounds[0].streamSettings.tlsSettings.fing
 printf '%s\n' "$tls_json" | jq -e '.outbounds[0].streamSettings.tlsSettings.alpn[0] == "h2"' >/dev/null
 printf '%s\n' "$tls_json" | jq -e '.outbounds[0].streamSettings.xhttpSettings.mode == "auto"' >/dev/null
 printf '%s\n' "$tls_json" | jq -e '.outbounds[0].streamSettings.xhttpSettings.scMinPostsIntervalMs == 1' >/dev/null
-printf '%s\n' "$tls_json" | jq -e --arg encryption "$expected_encryption" '.outbounds[0].settings.vnext[0].users[0].encryption == $encryption' >/dev/null
+printf '%s\n' "$tls_json" | jq -e --arg encryption "$expected_encryption" '.outbounds[0].settings.encryption == $encryption and (.outbounds[0].settings | has("vnext") | not)' >/dev/null
 printf '%s\n' "$tls_json" | jq -e '.outbounds[0].streamSettings.xhttpSettings.xPaddingObfsMode == true' >/dev/null
 printf '%s\n' "$tls_json" | jq -e --argjson xmux "$expected_xmux" '.outbounds[0].streamSettings.xhttpSettings.xmux == $xmux' >/dev/null
 printf '%s\n' "$tls_json" | jq -e '.policy.levels["0"] == {handshake: 4, connIdle: 300, bufferSize: 512}' >/dev/null

@@ -116,7 +116,7 @@ run_profile() {
         | .log.loglevel = "info"
         | .outbounds[0] |= (
             .streamSettings.security as $security
-            | .settings.vnext[0].port = port_for($security)
+            | .settings.port = port_for($security)
             | .streamSettings |= (local_stream |
                 if .xhttpSettings.downloadSettings then
                     .xhttpSettings.downloadSettings |= (local_stream | .port = port_for(.security))

@@ -68,8 +68,8 @@ jq --arg cert "$TMP/tls.crt" --arg key "$TMP/tls.key" --arg admin "unix/$TMP/adm
 source "$ROOT/lib/link.sh"
 kokoro_link_tls_json | jq --arg cert "$TMP/tls.crt" '
     .inbounds = [.inbounds[0] | .port = 19108]
-    | .outbounds[0].settings.vnext[0].address = "127.0.0.1"
-    | .outbounds[0].settings.vnext[0].port = 14443
+    | .outbounds[0].settings.address = "127.0.0.1"
+    | .outbounds[0].settings.port = 14443
     | .outbounds[0].streamSettings.tlsSettings.certificates = [{certificateFile:$cert,usage:"verify"}]
     | .routing.rules = [{type:"field",network:"tcp,udp",outboundTag:"kokoro-tls"}]
 ' >"$TMP/client.json"
@@ -122,7 +122,7 @@ jq -n -f "$ROOT/lib/render.jq" --slurpfile cfg "$KOKORO_CONFIG" \
 ' >"$TMP/reality-server.json"
 KOKORO_PUBLIC_ADDRESS=127.0.0.1 kokoro_link_reality_json | jq '
     .inbounds = [.inbounds[0] | .port = 19109]
-    | .outbounds[0].settings.vnext[0].port = 18443
+    | .outbounds[0].settings.port = 18443
     | .routing.rules = [{type:"field",network:"tcp,udp",outboundTag:"kokoro-reality"}]
 ' >"$TMP/reality-client.json"
 "$XRAY_BIN" run -config "$TMP/reality-server.json" >"$TMP/reality-server.log" 2>&1 &

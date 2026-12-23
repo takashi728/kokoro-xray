@@ -37,7 +37,8 @@ for mode in reality tls both; do
                    else .listen == "127.0.0.1" and .port == 8443 end)' "$TMP/$mode.json" >/dev/null
         json="$(kokoro_link_show --json reality)"
         jq -e '.outbounds[0] | .streamSettings.network == "raw"
-            and .settings.vnext[0].users[0].flow == "xtls-rprx-vision-udp443"
+            and .settings.flow == "xtls-rprx-vision-udp443"
+            and (.settings | has("vnext") | not)
             and .streamSettings.sockopt.tcpKeepAliveIdle == 300' <<<"$json" >/dev/null
         jq -e '.policy.levels["0"] == {handshake: 4, connIdle: 300, bufferSize: 512}' <<<"$json" >/dev/null
         [[ "$(kokoro_link_reality_url)" == *'type=tcp&flow=xtls-rprx-vision-udp443'* ]]
@@ -54,9 +55,10 @@ for mode in reality tls both; do
                    else .listen == "127.0.0.1" and .port == 8444 end)' "$TMP/$mode.json" >/dev/null
         json="$(kokoro_link_show --json tls)"
         jq -e '.outbounds[0] | .streamSettings.network == "raw"
-            and .settings.vnext[0].users[0].flow == "xtls-rprx-vision-udp443"
-            and .settings.vnext[0].address == "direct.example"
-            and .settings.vnext[0].users[0].encryption == "none"
+            and .settings.flow == "xtls-rprx-vision-udp443"
+            and .settings.address == "direct.example"
+            and .settings.encryption == "none"
+            and (.settings | has("vnext") | not)
             and .streamSettings.tlsSettings.minVersion == "1.3"
             and .streamSettings.sockopt.tcpKeepAliveIdle == 300
             and (.streamSettings | has("xhttpSettings") | not)' <<<"$json" >/dev/null

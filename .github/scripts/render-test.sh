@@ -69,6 +69,7 @@ jq -n -f "${ROOT}/lib/render.jq" \
     >"${OUT}/exit-xray.json"
 jq -e '.inbounds[0].protocol == "wireguard"' "${OUT}/exit-xray.json" >/dev/null
 jq -e '.outbounds | map(.tag) | index("TOR")' "${OUT}/exit-xray.json" >/dev/null
+jq -e '.outbounds[] | select(.tag=="TOR") | .settings == {address: "127.0.0.1", port: 9050}' "${OUT}/exit-xray.json" >/dev/null
 jq -e '.routing.rules[0].outboundTag == "TOR"' "${OUT}/exit-xray.json" >/dev/null
 jq -e '.routing.rules[-1].outboundTag == "DIRECT"' "${OUT}/exit-xray.json" >/dev/null
 

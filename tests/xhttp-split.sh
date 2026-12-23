@@ -43,7 +43,7 @@ profile reality=2001:db8::42 >"$tmp/v6.json"
 profile direct-h2=192.0.2.42 >"$tmp/direct-single.json"
 profile direct-h2=192.0.2.42 cdn-h3 >"$tmp/direct-up.json"
 jq -e '
-    .outbounds[0] | .settings.vnext[0].address == "cdn.example.com"
+    .outbounds[0] | .settings.address == "cdn.example.com"
     and (.streamSettings | .tlsSettings.alpn == ["h2"]
       and .xhttpSettings.mode == "auto"
       and .xhttpSettings.scMinPostsIntervalMs == 1
@@ -59,7 +59,7 @@ jq -e '
 ' "$tmp/cdn.json" >/dev/null
 jq -e '.outbounds[0].streamSettings | .tlsSettings.alpn == ["h3"]
     and (.xhttpSettings | has("downloadSettings") | not)' "$tmp/h3.json" >/dev/null
-jq -e '.outbounds[0] | .settings.vnext[0].address == "2001:db8::42"
+jq -e '.outbounds[0] | .settings.address == "2001:db8::42"
     and (.streamSettings.xhttpSettings | has("downloadSettings") | not)' "$tmp/v6.json" >/dev/null
 jq -e '.outbounds[0].streamSettings.xhttpSettings | .mode == "stream-one"
     and (has("downloadSettings") | not)' "$tmp/direct-single.json" >/dev/null
@@ -73,14 +73,14 @@ fails kokoro_xhttp_split_domain_check www.cloudflare.com
 fails profile direct-h2
 profile cdn-h3 direct-h2=2001:db8::42 >"$tmp/cdn-direct.json"
 jq -e '
-    .outbounds[0] | .settings.vnext[0].address == "split.example.com"
+    .outbounds[0] | .settings.address == "split.example.com"
     and (.streamSettings | .tlsSettings.serverName == "split.example.com"
       and .tlsSettings.alpn == ["h3"]
       and (.xhttpSettings.downloadSettings |
         .address == "2001:db8::42" and .tlsSettings.serverName == "cdn.example.com"
         and .tlsSettings.alpn == ["h2"] and .xhttpSettings.host == "cdn.example.com"))
 ' "$tmp/cdn-direct.json" >/dev/null
-cli link --json tls | jq -e '.outbounds[0].settings.vnext[0].address == "cdn.example.com"' >/dev/null
+cli link --json tls | jq -e '.outbounds[0].settings.address == "cdn.example.com"' >/dev/null
 jq -nr -f "$ROOT/lib/caddy.jq" --slurpfile cfg "$KOKORO_CONFIG" \
     --slurpfile sec "$KOKORO_SECRETS" >"$tmp/Caddyfile"
 grep -Fx 'cdn.example.com {' "$tmp/Caddyfile" >/dev/null
@@ -108,7 +108,7 @@ profile cdn-h3=203.0.113.5 reality=2001:db8::42 >"$tmp/cdn-up.json"
 profile reality=2001:db8::42 cdn-h2 >"$tmp/cdn-down.json"
 profile reality=203.0.113.3 reality=2001:db8::42 >"$tmp/direct-split.json"
 jq -e '
-    .outbounds[0] | .settings.vnext[0].address == "203.0.113.5"
+    .outbounds[0] | .settings.address == "203.0.113.5"
     and (.streamSettings | .tlsSettings.alpn == ["h3"]
       and (.xhttpSettings | .sessionIDTable == "Base62" and .xPaddingKey == "v"
         and .path == .downloadSettings.xhttpSettings.path
@@ -116,7 +116,7 @@ jq -e '
         and .downloadSettings.address == "2001:db8::42"
         and .downloadSettings.security == "reality"))
 ' "$tmp/cdn-up.json" >/dev/null
-jq -e '.outbounds[0] | .settings.vnext[0].address == "2001:db8::42"
+jq -e '.outbounds[0] | .settings.address == "2001:db8::42"
     and (.streamSettings | .security == "reality"
       and .xhttpSettings.sessionIDTable == "Base62"
       and .xhttpSettings.downloadSettings.tlsSettings.alpn == ["h2"])' "$tmp/cdn-down.json" >/dev/null

@@ -415,19 +415,11 @@ kokoro_link_vless_json() {
                 tag: $tag,
                 protocol: "vless",
                 settings: {
-                  vnext: [
-                    {
-                      address: $address,
-                      port: 443,
-                      users: [
-                        {
-                          id: $uuid,
-                          encryption: $encryption,
-                          flow: (if $transport == "raw" then "xtls-rprx-vision-udp443" else "" end)
-                        }
-                      ]
-                    }
-                  ]
+                  address: $address,
+                  port: 443,
+                  id: $uuid,
+                  encryption: $encryption,
+                  flow: (if $transport == "raw" then "xtls-rprx-vision-udp443" else "" end)
                 },
                 streamSettings: stream_settings
               },
@@ -540,7 +532,7 @@ kokoro_link_xhttp_split_json() {
                     .scMaxEachPostBytes,
                     .scMinPostsIntervalMs,
                     .uplinkDataPlacement
-                )) + ($leg.settings.vnext[0] | {address, port})
+                )) + ($leg.settings | {address, port})
             )
     ' <<<"$up"
 }
@@ -591,7 +583,6 @@ kokoro_link_apply_tun() {
       def is_ip:
         test("^[0-9]+(\\.[0-9]+){3}$") or contains(":");
       ([
-        (.outbounds[]? | .settings.vnext[]?.address),
         (.outbounds[]? | .settings.address),
         (.outbounds[]? | .streamSettings.xhttpSettings.downloadSettings.address)
       ] | map(select(type == "string" and length > 0 and (is_ip | not)) | ascii_downcase) | unique) as $server_domains
