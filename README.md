@@ -99,7 +99,7 @@ Choose `xhttp` during setup to support CDN proxying and split upload/download le
 
 **Split upload/download & multi-path balancing:**
 
-Split mode routes upload and download payloads over separate legs (`cdn-h2[=IP]`, `cdn-h3[=IP]`, `direct-h2=IP`, `reality=IP`):
+Split mode routes upload and download payloads over separate legs (`cdn-h2[=IP]`, `cdn-h3[=IP]`, `direct-h2=IP`, `direct-h3=IP`, `reality=IP`):
 
 ```bash
 # Mixed REALITY + CDN backend (requires `both` mode with Caddy L4)

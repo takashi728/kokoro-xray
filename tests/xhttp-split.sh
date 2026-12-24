@@ -58,7 +58,48 @@ jq -e '
         and (.xhttpSettings | has("uplinkHTTPMethod") | not)))
 ' "$tmp/cdn.json" >/dev/null
 jq -e '.outbounds[0].streamSettings | .tlsSettings.alpn == ["h3"]
+    and (has("sockopt") | not)
+    and .finalmask.quicParams == {
+      congestion: "bbr",
+      bbrProfile: "aggressive",
+      initStreamReceiveWindow: 16777216,
+      maxStreamReceiveWindow: 16777216,
+      initConnectionReceiveWindow: 41943040,
+      maxConnectionReceiveWindow: 41943040,
+      keepAlivePeriod: 15
+    }
     and (.xhttpSettings | has("downloadSettings") | not)' "$tmp/h3.json" >/dev/null
+jq -e '.outbounds[0].streamSettings.xhttpSettings.downloadSettings
+    | .tlsSettings.alpn == ["h3"]
+    and (has("sockopt") | not)
+    and .finalmask.quicParams.congestion == "bbr"
+    and .finalmask.quicParams.bbrProfile == "aggressive"
+    and .finalmask.quicParams.maxConnectionReceiveWindow == 41943040' "$tmp/cdn.json" >/dev/null
+fails profile direct-h3
+profile direct-h3=192.0.2.42 >"$tmp/direct-h3-single.json"
+profile direct-h3=192.0.2.42 cdn-h2 >"$tmp/direct-h3-up.json"
+profile cdn-h2 direct-h3=2001:db8::42 >"$tmp/direct-h3-down.json"
+profile --up 100mbps cdn-h3 cdn-h3=203.0.113.5 >"$tmp/h3-brutal.json"
+profile --up 100mbps direct-h3=192.0.2.42 >"$tmp/direct-h3-brutal.json"
+jq -e '.outbounds[0].streamSettings | .tlsSettings.alpn == ["h3"]
+    and (has("sockopt") | not)
+    and .finalmask.quicParams.congestion == "bbr"
+    and .xhttpSettings.mode == "stream-one"' "$tmp/direct-h3-single.json" >/dev/null
+jq -e '.outbounds[0].streamSettings | .tlsSettings.alpn == ["h3"]
+    and .xhttpSettings.mode == "stream-up"
+    and .xhttpSettings.downloadSettings.tlsSettings.alpn == ["h2"]' "$tmp/direct-h3-up.json" >/dev/null
+jq -e '.outbounds[0].streamSettings | .tlsSettings.alpn == ["h2"]
+    and (.xhttpSettings.downloadSettings | .tlsSettings.alpn == ["h3"]
+      and (has("sockopt") | not)
+      and .finalmask.quicParams.congestion == "bbr")' "$tmp/direct-h3-down.json" >/dev/null
+jq -e '.outbounds[0].streamSettings
+    | .finalmask.quicParams.congestion == "force-brutal"
+    and .finalmask.quicParams.brutalUp == "100 mbps"
+    and (.xhttpSettings.downloadSettings.finalmask.quicParams | .congestion == "bbr" and (has("brutalUp") | not))' "$tmp/h3-brutal.json" >/dev/null
+jq -e '.outbounds[0].streamSettings
+    | .finalmask.quicParams.congestion == "force-brutal"
+    and .finalmask.quicParams.brutalUp == "100 mbps"
+    and .xhttpSettings.mode == "stream-one"' "$tmp/direct-h3-brutal.json" >/dev/null
 jq -e '.outbounds[0] | .settings.address == "2001:db8::42"
     and (.streamSettings.xhttpSettings | has("downloadSettings") | not)' "$tmp/v6.json" >/dev/null
 jq -e '.outbounds[0].streamSettings.xhttpSettings | .mode == "stream-one"

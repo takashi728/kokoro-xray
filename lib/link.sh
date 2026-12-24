@@ -222,7 +222,8 @@ kokoro_link_hysteria_json() {
 kokoro_link_vless_json() {
     local address="$1" tag="$2" security="$3" server_name="$4"
     local public_key="$5" short_id="$6" path="$7" uuid="$8" encryption="$9"
-    local alpn="${10:-h2}" xhttp_mode="${11:-auto}"
+    local alpn="${10:-h2}" xhttp_mode="${11:-auto}" h3_up_mbps="${12:-0}"
+    [[ "$h3_up_mbps" =~ ^[0-9]+$ ]] || kokoro_die "invalid h3_up_mbps: $h3_up_mbps"
 
     jq -n \
         --slurpfile presets "${KOKORO_ROOT}/data/outbound-proxy-presets.json" \
@@ -238,6 +239,7 @@ kokoro_link_vless_json() {
         --arg encryption "$encryption" \
         --arg alpn "$alpn" \
         --arg xhttp_mode "$xhttp_mode" \
+        --argjson h3_up "$h3_up_mbps" \
         --argjson split "$(kokoro_cfg '.inbound.xhttp_split == true')" \
         --arg transport "$(kokoro_cfg '.inbound.transport // "xhttp"')" \
         '
@@ -282,6 +284,17 @@ kokoro_link_vless_json() {
               tcpKeepAliveInterval: 30
             };
 
+          def h3_quic_params:
+            {
+              congestion: (if $h3_up > 0 then "force-brutal" else "bbr" end),
+              bbrProfile: "aggressive",
+              initStreamReceiveWindow: 16777216,
+              maxStreamReceiveWindow: 16777216,
+              initConnectionReceiveWindow: 41943040,
+              maxConnectionReceiveWindow: 41943040,
+              keepAlivePeriod: 15
+            } + (if $h3_up > 0 then { brutalUp: "\($h3_up) mbps" } else {} end);
+
           def stream_settings:
             if $security == "tls" then
               {
@@ -292,9 +305,14 @@ kokoro_link_vless_json() {
                   minVersion: "1.3",
                   fingerprint: "chrome",
                   alpn: (if $transport == "raw" then ["h2", "http/1.1"] else [$alpn] end)
-                },
-                sockopt: client_sockopt
-              } + (if $transport == "xhttp" then {xhttpSettings: xhttp_settings} else {} end)
+                }
+              }
+              + (if $transport == "xhttp" and $alpn == "h3" then
+                   { finalmask: { quicParams: h3_quic_params } }
+                 else
+                   { sockopt: client_sockopt }
+                 end)
+              + (if $transport == "xhttp" then {xhttpSettings: xhttp_settings} else {} end)
             elif $security == "reality" then
               {
                 network: $transport,
@@ -454,7 +472,7 @@ kokoro_link_vless_json() {
 
 kokoro_link_tls_json() {
     kokoro_ensure_state
-    local uuid path mode cdn encryption address="${1:-}" alpn="${2:-h2}" xhttp_mode="${4:-auto}"
+    local uuid path mode cdn encryption address="${1:-}" alpn="${2:-h2}" xhttp_mode="${4:-auto}" h3_up_mbps="${5:-0}"
     mode="$(kokoro_cfg '.inbound.mode')"
     [[ "$mode" == "tls" || "$mode" == "both" ]] || return 1
     uuid="$(kokoro_sec '.inbound.uuid')"
@@ -465,7 +483,7 @@ kokoro_link_tls_json() {
     [[ -n "$cdn" && "$cdn" != "null" ]] || return 1
 
     kokoro_link_vless_json "${address:-$cdn}" "kokoro-tls" "tls" "$cdn" "" "" \
-        "$path" "$uuid" "$encryption" "$alpn" "$xhttp_mode"
+        "$path" "$uuid" "$encryption" "$alpn" "$xhttp_mode" "$h3_up_mbps"
 }
 
 kokoro_link_reality_json() {
@@ -490,38 +508,51 @@ kokoro_link_reality_json() {
 }
 
 kokoro_link_xhttp_leg() {
-    local spec="$1" role="${2:-single}" kind="${1%%=*}" address="" xhttp_mode="auto"
+    local spec="$1" role="${2:-single}" h3_up_mbps="${3:-0}" kind="${1%%=*}" address="" xhttp_mode="auto" leg_h3_up=0
     case "$kind" in
-        reality|direct-h2|cdn-h2|cdn-h3) ;;
-        *) kokoro_die "unknown leg: $kind (use reality=IP, direct-h2=IP, cdn-h2[=IP], or cdn-h3[=IP])" ;;
+        reality|direct-h2|direct-h3|cdn-h2|cdn-h3) ;;
+        *) kokoro_die "unknown leg: $kind (use reality=IP, direct-h2=IP, direct-h3=IP, cdn-h2[=IP], or cdn-h3[=IP])" ;;
     esac
     [[ "$spec" != *=* ]] || address="${spec#*=}"
-    if [[ "$kind" == reality || "$kind" == direct-h2 || "$spec" == *=* ]]; then
+    if [[ "$kind" == reality || "$kind" == direct-h2 || "$kind" == direct-h3 || "$spec" == *=* ]]; then
         source "${KOKORO_ROOT}/lib/reality-asn.sh"
         kokoro_reality_ip_literal "$address" ||
             kokoro_die "use a literal IPv4 or unbracketed IPv6 address for $kind"
     fi
+    [[ "$role" == "down" ]] || leg_h3_up="$h3_up_mbps"
     case "$kind" in
         reality) kokoro_link_reality_json "$address" || kokoro_die "REALITY profile is unavailable" ;;
-        direct-h2)
+        direct-h2|direct-h3)
+            if [[ "$kind" == "direct-h3" ]]; then
+                if [[ "$(kokoro_cfg '.inbound.hysteria.enabled // false')" == "true" || "$(kokoro_cfg '.inbound.mode')" == "both" ]]; then
+                    kokoro_warn "Caddy disables origin HTTP/3 on :443 when Hysteria2 or both mode (Caddy L4) is active; use cdn-h3 or direct-h2 instead"
+                fi
+            fi
             # Direct origin TLS skips CDN buffering; use streaming instead of packet-up.
             case "$role" in
                 single) xhttp_mode="stream-one" ;;
                 up)     xhttp_mode="stream-up" ;;
                 *)      xhttp_mode="auto" ;;
             esac
-            kokoro_link_tls_json "$address" h2 "" "$xhttp_mode" || kokoro_die "TLS profile is unavailable"
+            kokoro_link_tls_json "$address" "${kind#direct-}" "" "$xhttp_mode" "$leg_h3_up" || kokoro_die "TLS profile is unavailable"
             ;;
         cdn-h2|cdn-h3)
-            kokoro_link_tls_json "$address" "${kind#cdn-}" "$(kokoro_cfg '.inbound.tls.split_domain // ""')" "auto" ||
+            kokoro_link_tls_json "$address" "${kind#cdn-}" "$(kokoro_cfg '.inbound.tls.split_domain // ""')" "auto" "$leg_h3_up" ||
                 kokoro_die "TLS profile is unavailable"
             ;;
     esac
 }
 
 kokoro_link_xhttp_split_json() {
+    local h3_up=0
+    if [[ "${1:-}" == "--up" ]]; then
+        [[ $# -ge 2 ]] || kokoro_die "missing value for --up"
+        h3_up="$(kokoro_hysteria_parse_mbps "$2")" ||
+            kokoro_die "invalid --up speed: $2 (use 0, 100, 100mbps, 1gbps, ...)"
+        shift 2
+    fi
     [[ $# -ge 1 && $# -le 2 ]] ||
-        kokoro_die "usage: kokoro-xray link --json xhttp-split UP [DOWN]"
+        kokoro_die "usage: kokoro-xray link --json xhttp-split [--up SPEED] UP [DOWN]"
     kokoro_ensure_state
     [[ "$(kokoro_cfg '.role == "edge" and .inbound.transport == "xhttp"')" == true ]] ||
         kokoro_die "XHTTP profiles require an XHTTP edge"
@@ -535,12 +566,12 @@ kokoro_link_xhttp_split_json() {
         kokoro_xhttp_split_check
     fi
     if [[ $# == 1 ]]; then
-        up="$(kokoro_link_xhttp_leg "$1" single)" || return 1
+        up="$(kokoro_link_xhttp_leg "$1" single "$h3_up")" || return 1
         printf '%s\n' "$up"
         return
     fi
-    up="$(kokoro_link_xhttp_leg "$1" up)" || return 1
-    down="$(kokoro_link_xhttp_leg "$2" down)" || return 1
+    up="$(kokoro_link_xhttp_leg "$1" up "$h3_up")" || return 1
+    down="$(kokoro_link_xhttp_leg "$2" down 0)" || return 1
     jq --slurpfile down <(printf '%s\n' "$down") '
         $down[0].outbounds[0] as $leg
         | .outbounds[0].streamSettings.xhttpSettings.downloadSettings = (
@@ -734,18 +765,18 @@ Usage:
   kokoro-xray link [--up SPEED] [--down SPEED]
   kokoro-xray link --qr [--up SPEED] [--down SPEED]
   kokoro-xray link --json [tls|reality|hysteria] [--up SPEED] [--down SPEED] [--tun|--tun-no-dns]
-  kokoro-xray link --json xhttp-split UP [DOWN] [--tun|--tun-no-dns]
+  kokoro-xray link --json xhttp-split UP [DOWN] [--up SPEED] [--tun|--tun-no-dns]
   kokoro-xray link --json round-robin [--strategy leastPing|roundRobin] [--up SPEED] [--down SPEED] DIRECT_IP UP DOWN [--tun|--tun-no-dns]
 
 Options:
   --qr                    Print terminal QR codes (requires qrencode)
   --json [tls|reality|hysteria]
                           Print a full Xray client JSON profile
-  --up SPEED              Override Hysteria2 client upload speed (Mbps, or 100m/1gbps/0)
+  --up SPEED              Override HY2 client upload speed (or XHTTP H3 force-brutal upload)
   --down SPEED            Override Hysteria2 client download speed (Mbps, or 100m/1gbps/0)
   --tun                   Add native Linux TUN inbound + DNS rules to JSON export
   --tun-no-dns            Same as --tun with autoSystemDnsToGateway=false
-  UP / DOWN               reality=IP, direct-h2=IP, cdn-h2[=IP], or cdn-h3[=IP]
+  UP / DOWN               reality=IP, direct-h2=IP, direct-h3=IP, cdn-h2[=IP], or cdn-h3[=IP]
   DIRECT_IP               IPv4 or unbracketed IPv6 for the standalone direct H2 path
 EOF
                 return 0
@@ -760,7 +791,10 @@ EOF
 
     case "$json_profile" in
         xhttp-split)
-            profile_json="$(kokoro_link_xhttp_split_json "${json_args[@]}")" || return $?
+            local -a split_args=()
+            [[ -n "$hy_up" ]] && split_args+=(--up "$hy_up")
+            split_args+=("${json_args[@]}")
+            profile_json="$(kokoro_link_xhttp_split_json "${split_args[@]}")" || return $?
             ;;
         round-robin)
             local -a rr_args=()

@@ -65,9 +65,18 @@ The first argument is **upload**, the second is **download** (omit the second fo
 | `cdn-h2[=IP]` | Split domain if set, else TLS domain (`=IP` pins edge IP, keeps SNI/Host) | `auto` (`packet-up`, `scMinPostsIntervalMs: 1`) |
 | `cdn-h3[=IP]` | Same as `cdn-h2` over HTTP/3 (ALPN `h3`) | `auto` (`packet-up`, `scMinPostsIntervalMs: 1`) |
 | `direct-h2=IP` | Origin IP directly over TLS using the original TLS domain as SNI/Host | `stream-one` (unsplit) / `stream-up` (split upload) |
+| `direct-h3=IP` | Origin IP directly over HTTP/3 (ALPN `h3`; requires origin `443/udp` open and HY2/`both` off) | `stream-one` (unsplit) / `stream-up` (split upload) |
 | `reality=IP` | Origin IP directly (IPv4 or unbracketed IPv6 literal) | `auto` (`downloadSettings` strips uplink-only fields) |
 
 All XHTTP exports use high-BDP XMUX defaults (`maxConcurrency: "8-16"`, `hKeepAlivePeriod: 30`), and Caddy enables `flush_interval -1` with 64 KiB `h2c` buffers on both primary and split sites.
+
+### HTTP/3 (QUIC) Tuning
+
+- **ALPN**: Xray activates HTTP/3 only when `tlsSettings.alpn` is exactly `["h3"]`.
+- **High-BDP `quicParams`**: Every `cdn-h3` and `direct-h3` leg (including `downloadSettings`) sets `finalmask.quicParams` with `bbr` (`bbrProfile: "aggressive"`), 16 MiB stream / 40 MiB connection receive windows, and `keepAlivePeriod: 15`, omitting TCP-only `sockopt`.
+- **Optional upload pacing (`--up`)**: Pass `--up <SPEED>` (e.g. `--up 100mbps`) to set `congestion: "force-brutal"` and `brutalUp` on the upload/single H3 leg. Download legs stay on `bbr` because XHTTP has no CC-RX negotiation (never use `"brutal"` on XHTTP H3 — Xray only accepts `bbr`, `reno`, or `force-brutal`).
+- **Mode pairing**: `cdn-h3` stays on `packet-up` (`mode: "auto"`) for Cloudflare compatibility; `direct-h3=IP` uses `stream-one` (unsplit) or `stream-up` (split upload).
+- **Origin UDP `443`**: Caddy serves origin HTTP/3 in `xhttp` + `tls` mode only when Hysteria2 is off; open `443/udp` via `firewall.extra_allow` if UFW is enabled. When Hysteria2 or Caddy L4 (`both` mode) is enabled, use `cdn-h3` instead of `direct-h3`.
 
 ### Route Selection Matrix
 

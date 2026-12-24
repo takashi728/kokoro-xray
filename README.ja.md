@@ -103,7 +103,7 @@ CDN プロキシや上り・下り分離（split）を使う場合は `xhttp` �
 
 **上り・下り分離 (split) とマルチパスバランシング:**
 
-上り・下りを別経路（`cdn-h2[=IP]`、`cdn-h3[=IP]`、`direct-h2=IP`、`reality=IP`）に分けられるにゃ:
+上り・下りを別経路（`cdn-h2[=IP]`、`cdn-h3[=IP]`、`direct-h2=IP`、`direct-h3=IP`、`reality=IP`）に分けられるにゃ:
 
 ```bash
 # REALITY + CDN 混在バックエンド（`both` モード + Caddy L4 が必要）

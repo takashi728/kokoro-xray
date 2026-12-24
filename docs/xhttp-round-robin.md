@@ -1,40 +1,69 @@
-# XHTTP and HY2 multi-path balancer
+# XHTTP and HY2 Multi-Path Balancer
 
-On an already configured XHTTP TLS edge with HY2 enabled, export a combined
-client profile without restarting Xray or Caddy:
+Combines Hysteria2, standalone direct XHTTP (`stream-one`), and split XHTTP into a single client Xray JSON with automatic health checking and failover.
+
+## Prerequisites
+
+- **Xray-core `v26.11.9+`** (`v26.12.22+` flat outbound `settings` supported) on the client
+- An existing **XHTTP TLS** edge with **Hysteria2** enabled
+- Import the full JSON as a custom Xray config (share URLs cannot represent balancers)
+
+## Quick Export
 
 ```bash
 umask 077
+# Default strategy: leastPing (routes new connections to the fastest healthy path)
 sudo kokoro-xray link --json round-robin 192.0.2.42 cdn-h2 direct-h2=2001:db8::42 > balanced.json
-```
 
-Replace the example addresses with reachable VPS IPs. The first argument
-selects the standalone direct H2 route in `stream-one` mode. The next two
-arguments are the [split upload and download legs](xhttp-split.md#export-a-profile).
-Use `cdn-h2=IP` to pin a measured Cloudflare address while preserving TLS SNI.
-Append `--tun` (or `--tun-no-dns` without `systemd-resolved`) to enable native Linux TUN mode in the exported JSON.
-
-By default the balancer uses **`leastPing`** so Xray's concurrent observatory
-routes new connections to the fastest healthy path instead of sending a third
-of all traffic to the slowest leg. Pass `--strategy roundRobin` when you want
-strict rotation across healthy paths for comparison:
-
-```bash
+# Strict rotation across healthy paths
 sudo kokoro-xray link --json round-robin --strategy roundRobin 192.0.2.42 cdn-h2 direct-h2=2001:db8::42 > round-robin.json
 ```
 
-You can also combine three existing client exports directly:
+Replace the example addresses with reachable VPS IPs. The positional arguments are:
+
+1. `DIRECT_IP`: IPv4 or unbracketed IPv6 for the standalone direct H2 path (`stream-one`)
+2. `UP`: upload leg for the split XHTTP path
+3. `DOWN`: download leg for the split XHTTP path
+
+Use `cdn-h2=IP` or `cdn-h3=IP` to pin a measured Cloudflare address while keeping TLS SNI/Host. See [Export a Profile](xhttp-split.md#export-a-profile) for all leg types.
+
+### Optional Flags
+
+- **`--tun` / `--tun-no-dns`**: Enable native Linux TUN mode in the exported JSON (`--tun-no-dns` skips `systemd-resolved` integration).
+- **`--up SPEED` / `--down SPEED`**: Override Hysteria2 Brutal client upload/download speeds (e.g. `--down 500mbps --up 100mbps`).
+
+## Balanced Paths and Failover
+
+| Outbound Tag | Path |
+| --- | --- |
+| `kokoro-rr-hy2` | Hysteria2 (UDP port hopping + Salamander) |
+| `kokoro-rr-direct` | Direct XHTTP TLS H2 (`stream-one`) |
+| `kokoro-rr-split` | Split XHTTP (`UP` + `DOWN`) |
+
+- Xray's concurrent `observatory` probes all three tags every `30s` against `https://www.gstatic.com/generate_204`.
+- **`leastPing`** (default) prefers the lowest-latency healthy leg instead of sending a third of traffic to the slowest leg.
+- **`roundRobin`** rotates strictly across healthy legs.
+- If all three paths fail health checks, routing fails closed to `BLOCK` (`fallbackTag: "BLOCK"`).
+
+## HTTP/3 Note
+
+Because Hysteria2 owns origin `443/udp` (Caddy disables origin HTTP/3 when HY2 is active), use **`cdn-h3`** (where HTTP/3 terminates at Cloudflare's edge) rather than `direct-h3` inside `round-robin` profiles.
+
+## Combine Existing Exports Manually
 
 ```bash
 umask 077
-bash tools/xhttp-round-robin.sh direct-xhttp.json split-xhttp.json hy2.json > balanced.json
+bash tools/xhttp-round-robin.sh [--strategy leastPing|roundRobin] direct-xhttp.json split-xhttp.json hy2.json > balanced.json
 xray run -test -config balanced.json
 ```
 
-The direct profile supplies the local SOCKS/HTTP listeners (with sniffing),
-DNS, and policy. If all paths fail health checks, routing falls back to `BLOCK`.
-The combined JSON contains credentials from all three inputs; keep it owner-only.
+The direct profile supplies local SOCKS/HTTP listeners (with sniffing), DNS, and policy. Keep the output owner-only (it contains credentials from all three inputs).
 
-Run `bash tests/xhttp-round-robin.sh` for the export regression test, or
-`KOKORO_TEST_ROUND_ROBIN_RUNTIME=true bash tests/xhttp-round-robin.sh` to
-exercise live rotation and failover in a local Xray process.
+## Testing
+
+```bash
+bash tests/xhttp-round-robin.sh
+KOKORO_TEST_ROUND_ROBIN_RUNTIME=true XRAY_BIN=/path/to/xray bash tests/xhttp-round-robin.sh
+```
+
+The runtime test verifies live rotation, skipping an unhealthy leg, and blocking traffic when all legs are down.
