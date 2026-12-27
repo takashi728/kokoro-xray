@@ -188,6 +188,7 @@ for service in xray caddy; do
     grep -Fxq 'RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK' "$unit"
     grep -Fxq 'MemoryDenyWriteExecute=true' "$unit"
     grep -Fxq 'SystemCallFilter=@system-service' "$unit"
+    grep -Fxq 'SystemCallErrorNumber=EPERM' "$unit"
     sed -i -E 's@/usr/local/(libexec/kokoro-xray-input|bin/(caddy|xray))@/usr/bin/true@g' "$unit"
     source_common kokoro_verify_systemd_unit "$unit"
 done

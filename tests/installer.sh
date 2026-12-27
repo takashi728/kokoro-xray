@@ -36,12 +36,16 @@ EOF
 chmod +x "${stub_bin}/kokoro-xray"
 printf 'ID=debian\n' >"${TMP}/os-release"
 
+bwrap_stub_binds=()
+[[ -e /usr/bin/apt-get ]] && bwrap_stub_binds+=(--ro-bind "${stub_bin}/apt-get" /usr/bin/apt-get)
+[[ -e /usr/bin/dpkg-query ]] && bwrap_stub_binds+=(--ro-bind "${stub_bin}/dpkg-query" /usr/bin/dpkg-query)
+
 run_installer() {
     local expected="$1"
     bwrap --unshare-user --uid 0 --gid 0 --ro-bind / / --bind "$TMP" "$TMP" \
         --dev /dev --proc /proc --tmpfs /run \
         --ro-bind "${TMP}/os-release" /usr/lib/os-release \
-        --bind "$stub_bin" /usr/local/bin --chdir "$repo" \
+        --bind "$stub_bin" /usr/local/bin "${bwrap_stub_binds[@]}" --chdir "$repo" \
         /usr/bin/env HOME="$state" TMPDIR="$TMP" KOKORO_INSTALL_DIR="$install_dir" \
         KOKORO_REPO_COMMIT="$expected" PATH="${stub_bin}:${PATH}" \
         bash "${repo}/install.sh" --commit "$expected" </dev/null
@@ -79,7 +83,7 @@ git -C "$repo" checkout -- kokoro-xray.sh
 if KOKORO_INSTALL_SOURCE=local bwrap --unshare-user --uid 0 --gid 0 \
     --ro-bind / / --bind "$TMP" "$TMP" --dev /dev --proc /proc --tmpfs /run \
     --ro-bind "${TMP}/os-release" /usr/lib/os-release \
-    --bind "$stub_bin" /usr/local/bin --chdir "$install_dir" \
+    --bind "$stub_bin" /usr/local/bin "${bwrap_stub_binds[@]}" --chdir "$install_dir" \
     /usr/bin/env HOME="$state" TMPDIR="$TMP" KOKORO_INSTALL_DIR="$install_dir" \
     KOKORO_REPO_COMMIT="$commit" PATH="${stub_bin}:${PATH}" \
     bash "${install_dir}/install.sh" --clean-install --commit "$commit" </dev/null \
@@ -96,7 +100,7 @@ rm -rf "${plain}/.git" "${plain}/.kokoro-install-commit"
 if bwrap --unshare-user --uid 0 --gid 0 --ro-bind / / --bind "$TMP" "$TMP" \
     --dev /dev --proc /proc --tmpfs /run \
     --ro-bind "${TMP}/os-release" /usr/lib/os-release \
-    --bind "$stub_bin" /usr/local/bin --chdir "$plain" \
+    --bind "$stub_bin" /usr/local/bin "${bwrap_stub_binds[@]}" --chdir "$plain" \
     /usr/bin/env HOME="$state" TMPDIR="$TMP" KOKORO_INSTALL_DIR="${TMP}/plain-install" \
     KOKORO_REPO_COMMIT="$commit" PATH="${stub_bin}:${PATH}" \
     bash "${plain}/install.sh" --commit "$commit" </dev/null >/dev/null 2>&1; then
@@ -109,7 +113,7 @@ fi
 if bwrap --unshare-user --uid 0 --gid 0 --ro-bind / / --bind "$TMP" "$TMP" \
     --dev /dev --proc /proc --tmpfs /run \
     --ro-bind "${TMP}/os-release" /usr/lib/os-release \
-    --bind "$stub_bin" /usr/local/bin --chdir "$repo" \
+    --bind "$stub_bin" /usr/local/bin "${bwrap_stub_binds[@]}" --chdir "$repo" \
     /usr/bin/env HOME="$state" TMPDIR="$TMP" KOKORO_INSTALL_DIR="$install_dir" \
     KOKORO_REPO_URL="file://${repo}" \
     KOKORO_REPO_COMMIT=0000000000000000000000000000000000000000 \
@@ -126,7 +130,7 @@ fi
 bwrap --unshare-user --uid 0 --gid 0 --ro-bind / / --bind "$TMP" "$TMP" \
     --dev /dev --proc /proc --tmpfs /run \
     --ro-bind "${TMP}/os-release" /usr/lib/os-release \
-    --bind "$stub_bin" /usr/local/bin --chdir "$TMP" \
+    --bind "$stub_bin" /usr/local/bin "${bwrap_stub_binds[@]}" --chdir "$TMP" \
     /usr/bin/env HOME="$state" TMPDIR="$TMP" KOKORO_INSTALL_DIR="$install_dir" \
     KOKORO_REPO_URL="file://${repo}" KOKORO_REPO_COMMIT="$commit" \
     PATH="${stub_bin}:${PATH}" \

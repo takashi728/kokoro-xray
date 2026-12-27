@@ -6,8 +6,7 @@ KOKORO_RUNTIME_POLICY_LOADED=1
 
 # Pure: emit RAM-tiered Go GC Environment= lines for xray or caddy.
 # Total function: rejects unknown services or non-positive integers.
-# Invariant: for any host >= 512 MiB, xray + caddy limits remain strictly
-# below total RAM to leave headroom for kernel TCP/QUIC buffers and GC bursts.
+# Invariant: for any host >= 256 MiB, xray + caddy limits remain <= 75% of total RAM to leave headroom for kernel TCP/QUIC buffers and GC bursts.
 kokoro_runtime_go_env() { # service mem_mib
     local service="${1:-}" mem_mib="${2:-}"
     local limit_mib gogc
@@ -20,13 +19,18 @@ kokoro_runtime_go_env() { # service mem_mib
     case "$service" in
         xray)
             if (( mem_mib <= 512 )); then
-                limit_mib=256; gogc=50
+                limit_mib=$(( mem_mib * 50 / 100 ))
+                gogc=50
             elif (( mem_mib <= 1024 )); then
-                limit_mib=512; gogc=60
+                limit_mib=$(( mem_mib * 50 / 100 ))
+                gogc=60
             elif (( mem_mib <= 2048 )); then
-                limit_mib=1024; gogc=100
+                limit_mib=$(( mem_mib * 50 / 100 ))
+                gogc=100
             elif (( mem_mib <= 4096 )); then
-                limit_mib=2200; gogc=150
+                limit_mib=$(( mem_mib * 55 / 100 ))
+                (( limit_mib > 2200 )) && limit_mib=2200
+                gogc=150
             else
                 limit_mib=$(( mem_mib * 60 / 100 ))
                 gogc=200
@@ -34,11 +38,17 @@ kokoro_runtime_go_env() { # service mem_mib
             ;;
         caddy)
             if (( mem_mib <= 1024 )); then
-                limit_mib=128; gogc=50
+                limit_mib=$(( mem_mib * 25 / 100 ))
+                (( limit_mib > 128 )) && limit_mib=128
+                gogc=50
             elif (( mem_mib <= 2048 )); then
-                limit_mib=256; gogc=100
+                limit_mib=$(( mem_mib * 15 / 100 ))
+                (( limit_mib > 256 )) && limit_mib=256
+                gogc=100
             else
-                limit_mib=512; gogc=150
+                limit_mib=$(( mem_mib * 15 / 100 ))
+                (( limit_mib > 512 )) && limit_mib=512
+                gogc=150
             fi
             ;;
         *)
@@ -46,6 +56,7 @@ kokoro_runtime_go_env() { # service mem_mib
             return 2
             ;;
     esac
+    (( limit_mib < 1 )) && limit_mib=1
 
     printf 'Environment=GOMEMLIMIT=%dMiB\n' "$limit_mib"
     printf 'Environment=GOGC=%d\n' "$gogc"
@@ -87,6 +98,7 @@ MemoryDenyWriteExecute=true
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources @mount @swap @reboot @raw-io @debug @obsolete
+SystemCallErrorNumber=EPERM
 UMask=0027
 EOF
 

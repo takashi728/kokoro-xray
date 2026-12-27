@@ -51,14 +51,15 @@ jobs:
       - name: Run audit remediation tests
         run: |
           bash tests/security.sh
+          bash tests/runtime-policy.sh
           bash tests/shell-hardening.sh
           bash tests/installer.sh
       - name: Install pinned Xray
         run: |
           mkdir -p /tmp/kokoro-xray-ci
-          version=26.11.9
+          version=26.12.22
           curl -fsSL "https://github.com/XTLS/Xray-core/releases/download/v${version}/Xray-linux-64.zip" -o /tmp/kokoro-xray-ci/xray.zip
-          printf '%s  %s\n' b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82 /tmp/kokoro-xray-ci/xray.zip | sha256sum -c -
+          printf '%s  %s\n' 70d9c5eaee8950b117c1a00ee118ae1e65d3bfd4217c7447a4b37b0cb9d7d34e /tmp/kokoro-xray-ci/xray.zip | sha256sum -c -
           unzip -q /tmp/kokoro-xray-ci/xray.zip -d /tmp/kokoro-xray-ci
       - name: Run Hysteria2 tests
         run: |

@@ -23,15 +23,22 @@ assert_eq "$(kokoro_runtime_go_env xray 4096)"  $'Environment=GOMEMLIMIT=2200MiB
 assert_eq "$(kokoro_runtime_go_env caddy 4096)" $'Environment=GOMEMLIMIT=512MiB\nEnvironment=GOGC=150'  "caddy-4g"
 assert_eq "$(kokoro_runtime_go_env xray 8192)"  $'Environment=GOMEMLIMIT=4915MiB\nEnvironment=GOGC=200' "xray-8g"
 
-# 2. Property invariant: combined xray + caddy GOMEMLIMIT < host RAM for every tier >= 512 MiB
+# 2. Property invariant: combined xray + caddy GOMEMLIMIT <= 75% of host RAM and monotonic
 extract_mib() { awk -F= '/^Environment=GOMEMLIMIT=/ { sub(/MiB$/, "", $3); print $3 }'; }
-for ram in 512 768 1024 1536 2048 3900 4096 8192 16384; do
+prev_x=0; prev_c=0
+for ram in 256 384 460 512 513 640 768 1024 1025 1280 1536 2048 2049 2500 2712 3880 4096 4097 8192 16384; do
     x_mib="$(kokoro_runtime_go_env xray "$ram" | extract_mib)"
     c_mib="$(kokoro_runtime_go_env caddy "$ram" | extract_mib)"
-    (( x_mib > 0 && c_mib > 0 && x_mib + c_mib < ram )) || {
+    (( x_mib > 0 && c_mib > 0 && x_mib + c_mib <= ram * 75 / 100 )) || {
         printf 'FAIL [budget-%d]: xray=%s caddy=%s\n' "$ram" "$x_mib" "$c_mib" >&2
         exit 1
     }
+    (( x_mib >= prev_x && c_mib >= prev_c )) || {
+        printf 'FAIL [monotonic-%d]: xray=%s(prev=%s) caddy=%s(prev=%s)\n' "$ram" "$x_mib" "$prev_x" "$c_mib" "$prev_c" >&2
+        exit 1
+    }
+    prev_x="$x_mib"
+    prev_c="$c_mib"
 done
 
 # 3. Totality: reject invalid inputs explicitly
@@ -56,6 +63,8 @@ caddy_sb="$(kokoro_runtime_systemd_sandbox caddy)"
 grep -Fxq 'ProtectSystem=strict' <<<"$xray_sb"
 grep -Fxq 'RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK' <<<"$xray_sb"
 grep -Fxq 'MemoryDenyWriteExecute=true' <<<"$xray_sb"
+grep -Fxq 'SystemCallErrorNumber=EPERM' <<<"$xray_sb"
+grep -Fxq 'SystemCallErrorNumber=EPERM' <<<"$caddy_sb"
 ! grep -q '^ReadWritePaths=' <<<"$xray_sb"
 grep -Fxq 'ReadWritePaths=/var/lib/kokoro-caddy' <<<"$caddy_sb"
 
