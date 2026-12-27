@@ -8,6 +8,7 @@ REPO_COMMIT="${KOKORO_REPO_COMMIT:-}"
 INSTALL_DIR="${KOKORO_INSTALL_DIR:-/opt/kokoro-xray}"
 INSTALL_SOURCE="${KOKORO_INSTALL_SOURCE:-auto}"
 CLEAN_INSTALL=false
+NO_RUN=false
 INSTALL_ARGS=()
 
 PATH=/bin:/sbin:/usr/bin:/usr/sbin:/usr/local/bin:/usr/local/sbin
@@ -52,6 +53,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --local)
             INSTALL_SOURCE=local
+            shift
+            ;;
+        --no-run)
+            NO_RUN=true
             shift
             ;;
         --remote)
@@ -251,6 +256,10 @@ fi
 
 log "installed to ${INSTALL_DIR}"
 log "run: kokoro-xray"
+
+if [[ "$NO_RUN" == "true" ]]; then
+    exit 0
+fi
 
 run_installed() {
     local tty_fd=false

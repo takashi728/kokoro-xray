@@ -22,18 +22,25 @@ Lightweight shell manager for Xray edge/exit deployments on Debian and Ubuntu. S
 
 ## Install & Update
 
-The reviewed installer commit is
-`0dde63d614097e7890225a30f862e76fdbb72e4f`. Download the bootstrap from that
-immutable revision and pass the same SHA to it:
+Resolve the latest `main` commit SHA, download the bootstrap from that immutable
+revision, and pass the same SHA to it:
 
 ```bash
-commit=0dde63d614097e7890225a30f862e76fdbb72e4f
+commit="$(curl -fsSL -H 'Accept: application/vnd.github.sha' \
+    https://api.github.com/repos/takashi728/kokoro-xray/commits/main)"
 curl -fsSL "https://raw.githubusercontent.com/takashi728/kokoro-xray/${commit}/install.sh" \
     -o /tmp/kokoro-install.sh
 sudo env KOKORO_REPO_COMMIT="$commit" bash /tmp/kokoro-install.sh
 ```
 
-The installer verifies the staged repository matches `$commit` before activating `/opt/kokoro-xray`. Re-running it updates `/opt/kokoro-xray` while preserving `~/.kokoro-xray`.
+The installer verifies the staged repository matches `$commit` before activating `/opt/kokoro-xray`. To pin a specific reviewed revision instead, set `commit=<40-char-SHA>` manually.
+
+Update an existing installation to the latest `main` commit (preserves `~/.kokoro-xray`):
+
+```bash
+sudo kokoro-xray update
+sudo kokoro-xray apply
+```
 
 Apply config changes and reload services:
 
@@ -220,6 +227,7 @@ Use `KOKORO_PUBLIC_ADDRESS` to override public IPv4 detection.
 | `reality scan [--apply\|--select]` | Probe and select REALITY target |
 | `vless-encryption on\|off\|status` | Manage VLESS payload encryption |
 | `tor on\|off` | Toggle exit-node Tor routing |
+| `update [--commit COMMIT] [--force]` | Update `/opt/kokoro-xray` to the latest `main` commit (or specified SHA) |
 | `reinstall [--commit COMMIT]` | Clean reinstall pinned commit, keeping state |
 
 ## Files

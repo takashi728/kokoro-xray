@@ -26,18 +26,24 @@ Debian / Ubuntu 向けの軽量 Xray エッジ・エグジット管理ツール�
 
 ## インストール・更新
 
-レビュー済みのインストーラーコミットは
-`0dde63d614097e7890225a30f862e76fdbb72e4f` にゃ。この不変リビジョンから
-ブートストラップを取得し、同じ SHA をブートストラップに渡すにゃ:
+`main` の最新コミット SHA を取得し、その不変リビジョンからブートストラップをダウンロードして同じ SHA を渡すにゃ:
 
 ```bash
-commit=0dde63d614097e7890225a30f862e76fdbb72e4f
+commit="$(curl -fsSL -H 'Accept: application/vnd.github.sha' \
+    https://api.github.com/repos/takashi728/kokoro-xray/commits/main)"
 curl -fsSL "https://raw.githubusercontent.com/takashi728/kokoro-xray/${commit}/install.sh" \
     -o /tmp/kokoro-install.sh
 sudo env KOKORO_REPO_COMMIT="$commit" bash /tmp/kokoro-install.sh
 ```
 
-インストーラーは `/opt/kokoro-xray` を置き換える前にステージ済みリポジトリが `$commit` と一致するか検証するにゃ。再実行すると `~/.kokoro-xray` を保持したまま更新できるにゃ。
+インストーラーは `/opt/kokoro-xray` を置き換える前にステージ済みリポジトリが `$commit` と一致するか検証するにゃ。特定のレビュー済みコミットに固定したい場合は、手動で `commit=<40文字のSHA>` を指定してねにゃ。
+
+既存インストールを最新の `main` コミットへ更新するにゃ（`~/.kokoro-xray` は保持）:
+
+```bash
+sudo kokoro-xray update
+sudo kokoro-xray apply
+```
 
 設定を反映してサービスをリロードするにゃ:
 
@@ -213,6 +219,7 @@ sudo kokoro-xray apply
 | `reality scan [--apply\|--select]` | REALITY ターゲットをプロブ・選択 |
 | `vless-encryption on\|off\|status` | VLESS ペイロード暗号化の管理 |
 | `tor on\|off` | エグジットノードの Tor ルーティング切替 |
+| `update [--commit COMMIT] [--force]` | `/opt/kokoro-xray` を最新 `main` コミット（または指定 SHA）へ更新 |
 | `reinstall [--commit COMMIT]` | 状態保持でピン留めコミットをクリーン再インストール |
 
 ## ファイル

@@ -16,6 +16,7 @@ git init -q "$repo"
 git -C "$repo" add .
 git -C "$repo" -c user.name=test -c user.email=test@example.invalid \
     commit -qm "fixture"
+git -C "$repo" checkout -q -B main
 commit="$(git -C "$repo" rev-parse HEAD)"
 
 stub_bin="${TMP}/bin"
@@ -137,5 +138,51 @@ bwrap --unshare-user --uid 0 --gid 0 --ro-bind / / --bind "$TMP" "$TMP" \
     bash "${repo}/install.sh" --remote --commit "$commit" </dev/null >/dev/null 2>&1
 [[ "$(cat "${state}/.kokoro-xray/installed-commit")" == "$commit" ]]
 [[ "$(git -C "$install_dir" rev-parse HEAD)" == "$commit" ]]
+
+# --no-run must exit without launching the installed menu.
+no_run_out="$(bwrap --unshare-user --uid 0 --gid 0 --ro-bind / / --bind "$TMP" "$TMP" \
+    --dev /dev --proc /proc --tmpfs /run \
+    --ro-bind "${TMP}/os-release" /usr/lib/os-release \
+    --bind "$stub_bin" /usr/local/bin "${bwrap_stub_binds[@]}" --chdir "$TMP" \
+    /usr/bin/env HOME="$state" TMPDIR="$TMP" KOKORO_INSTALL_DIR="$install_dir" \
+    KOKORO_REPO_URL="file://${repo}" KOKORO_REPO_COMMIT="$commit" \
+    PATH="${stub_bin}:${PATH}" \
+    bash "${repo}/install.sh" --remote --no-run --commit "$commit" </dev/null)"
+! printf '%s\n' "$no_run_out" | grep -q '1)'
+
+# kokoro-xray update resolves the latest commit on main and installs it.
+printf '\n<!-- update test -->\n' >>"${repo}/README.md"
+git -C "$repo" add README.md
+git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm "second"
+commit2="$(git -C "$repo" rev-parse HEAD)"
+
+run_update() {
+    bwrap --unshare-user --uid 0 --gid 0 --ro-bind / / --bind "$TMP" "$TMP" \
+        --dev /dev --proc /proc --tmpfs /run \
+        --ro-bind "${TMP}/os-release" /usr/lib/os-release \
+        --bind "$stub_bin" /usr/local/bin "${bwrap_stub_binds[@]}" --chdir "$TMP" \
+        /usr/bin/env HOME="$state" TMPDIR="$TMP" KOKORO_INSTALL_DIR="$install_dir" \
+        KOKORO_REPO_URL="file://${repo}" PATH="${stub_bin}:${PATH}" \
+        bash "${install_dir}/kokoro-xray.sh" update "$@" </dev/null
+}
+
+run_update >/dev/null
+[[ "$(cat "${state}/.kokoro-xray/installed-commit")" == "$commit2" ]]
+[[ "$(git -C "$install_dir" rev-parse HEAD)" == "$commit2" ]]
+
+# Re-running update at the latest commit reports up to date without error.
+update_noop_out="$(run_update)"
+printf '%s\n' "$update_noop_out" | grep -q 'already at latest commit'
+
+# update rejects malformed SHAs and unavailable commits without mutating state.
+if run_update --commit not-a-sha >/dev/null 2>&1; then
+    echo "update with invalid SHA unexpectedly succeeded" >&2
+    exit 1
+fi
+if run_update --commit 0000000000000000000000000000000000000000 >/dev/null 2>&1; then
+    echo "update with missing SHA unexpectedly succeeded" >&2
+    exit 1
+fi
+[[ "$(cat "${state}/.kokoro-xray/installed-commit")" == "$commit2" ]]
 
 echo "installer-test OK"

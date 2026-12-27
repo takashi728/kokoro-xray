@@ -29,6 +29,14 @@ menu() {
     echo ""
 }
 
+kokoro_resolve_latest_commit() {
+    local repo_url="${KOKORO_REPO_URL:-https://github.com/takashi728/kokoro-xray}"
+    local ref="${1:-refs/heads/main}" sha=""
+    sha="$(git ls-remote --exit-code --refs "$repo_url" "$ref" 2>/dev/null | awk 'NR == 1 {print $1}')" || return 1
+    [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || return 1
+    printf '%s\n' "$sha"
+}
+
 kokoro_dispatch() {
     local cmd="${1:-}"
     shift || true
@@ -103,6 +111,40 @@ kokoro_dispatch() {
         tune)
             source "${KOKORO_ROOT}/lib/network-tune.sh"
             kokoro_network_tune "$@"
+            ;;
+        update)
+            kokoro_need_root
+            local usage="usage: kokoro-xray update [--commit COMMIT] [--force]"
+            local target_commit="" force=false installed_commit=""
+            while [[ $# -gt 0 ]]; do
+                case "$1" in
+                    --commit)
+                        [[ "${2:-}" =~ ^[0-9a-f]{40}$ ]] || kokoro_die "$usage"
+                        target_commit="$2"
+                        shift 2
+                        ;;
+                    --force)
+                        force=true
+                        shift
+                        ;;
+                    *)
+                        kokoro_die "$usage"
+                        ;;
+                esac
+            done
+            if [[ -f "${KOKORO_HOME}/installed-commit" ]]; then
+                installed_commit="$(tr -d '[:space:]' <"${KOKORO_HOME}/installed-commit")"
+            fi
+            if [[ -z "$target_commit" ]]; then
+                target_commit="$(kokoro_resolve_latest_commit)" ||
+                    kokoro_die "failed to resolve latest commit on main"
+            fi
+            if [[ "$force" != "true" && -n "$installed_commit" && "$installed_commit" == "$target_commit" ]]; then
+                kokoro_log "already at latest commit ${target_commit}"
+                return 0
+            fi
+            bash "${KOKORO_ROOT}/install.sh" --remote --no-run --commit "$target_commit" || exit $?
+            kokoro_log "updated to ${target_commit}; run: sudo kokoro-xray apply"
             ;;
         reinstall)
             kokoro_need_root
