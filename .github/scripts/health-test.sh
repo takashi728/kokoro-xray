@@ -41,12 +41,31 @@ check_kernel() {
     fi
 }
 
-check_kernel ubuntu 24.04 6.8.0-149-generic ok
-check_kernel ubuntu 24.04 6.8.0-148-generic warn
-check_kernel ubuntu 22.04 5.15.0-203-generic ok
-check_kernel ubuntu 22.04 5.15.0-202-generic warn
-check_kernel debian 12 6.1.190-amd64 ok
-check_kernel debian 12 6.1.189-amd64 warn
+check_kernel ubuntu 24.04 6.8.0-163-generic ok
+check_kernel ubuntu 24.04 6.8.0-162-generic warn
+check_kernel ubuntu 22.04 5.15.0-217-generic ok
+check_kernel ubuntu 22.04 5.15.0-216-generic warn
+check_kernel ubuntu 26.04 7.0.0-56-generic ok
+check_kernel ubuntu 26.04 7.0.0-55-generic warn
+check_kernel debian 12 6.1.194-amd64 ok
+check_kernel debian 12 6.1.193-amd64 warn
+check_kernel debian 12 6.12.121-amd64 ok
+check_kernel debian 12 6.12.120-amd64 warn
+check_kernel debian 13 6.12.121-amd64 ok
+check_kernel debian 13 6.12.120-amd64 warn
+
+# Exit nodes must also surface kernel CVE warnings.
+cp "${FIX}/exit-config.json" "${tmp_home}/.kokoro-xray/config.json"
+cp "${FIX}/exit-secrets.json" "${tmp_home}/.kokoro-xray/secrets.json"
+exit_out="$(HOME="$tmp_home" KOKORO_OS_ID=debian KOKORO_OS_VER=12 KOKORO_ROOT="$ROOT" bash <<'SCRIPT'
+set -euo pipefail
+source "${KOKORO_ROOT}/lib/health.sh"
+uname() { printf '6.1.190-amd64\n'; }
+sysctl() { printf '0\n'; }
+kokoro_health
+SCRIPT
+)"
+printf '%s\n' "$exit_out" | grep -q 'CVE-2026-139281'
 
 rm -rf "$tmp_home"
 echo "health-test OK"

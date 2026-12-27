@@ -9,9 +9,9 @@ mkdir -p "$TMP/old" "$TMP/new"
 export KOKORO_ROOT="$ROOT"
 source "${ROOT}/lib/caddy.sh"
 
-kokoro_version_ge 1.26.9 1.26.9
-kokoro_version_ge 1.27.4 1.26.9
-if kokoro_version_ge 1.26.8 1.26.9; then
+kokoro_version_ge 1.26.12 1.26.12
+kokoro_version_ge 1.27.5 1.26.12
+if kokoro_version_ge 1.26.11 1.26.12; then
     echo "old Go version unexpectedly passed" >&2
     exit 1
 fi
@@ -19,13 +19,13 @@ echo "version_compare OK"
 
 cat >"${TMP}/old/go" <<'EOF'
 #!/usr/bin/env bash
-echo "go version go1.20.14 linux/amd64"
+echo "go version go1.26.11 linux/amd64"
 EOF
 chmod +x "${TMP}/old/go"
 
 cat >"${TMP}/new/go" <<'EOF'
 #!/usr/bin/env bash
-echo "go version go1.26.11 linux/amd64"
+echo "go version go1.26.12 linux/amd64"
 EOF
 chmod +x "${TMP}/new/go"
 

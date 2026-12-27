@@ -3,11 +3,12 @@
 
 source "$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/common.sh"
 source "${KOKORO_ROOT}/lib/os.sh"
+source "${KOKORO_ROOT}/lib/runtime-policy.sh"
 
 KOKORO_XCADDY_VERSION="${KOKORO_XCADDY_VERSION:-v0.4.7}"
 KOKORO_CADDY_L4_VERSION="${KOKORO_CADDY_L4_VERSION:-v0.1.3}"
-KOKORO_GO_MIN_VERSION="${KOKORO_GO_MIN_VERSION:-1.26.9}"
-KOKORO_GO_VERSION="${KOKORO_GO_VERSION:-1.26.11}"
+KOKORO_GO_MIN_VERSION="${KOKORO_GO_MIN_VERSION:-1.26.12}"
+KOKORO_GO_VERSION="${KOKORO_GO_VERSION:-1.26.12}"
 KOKORO_GO_PREFIX="${KOKORO_GO_PREFIX:-/usr/local/kokoro-go}"
 
 kokoro_caddy_version() {
@@ -146,10 +147,10 @@ kokoro_go_arch() {
 }
 
 kokoro_go_sha256() { # version arch
-    if [[ "$1" == "1.26.11" ]]; then
+    if [[ "$1" == "1.26.12" ]]; then
         case "$2" in
-            amd64) printf '%s\n' "9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec" ;;
-            arm64) printf '%s\n' "6c2f29b458b5add0835f18b776f69c8881a6d88428f1484a6da55755e620757e" ;;
+            amd64) printf '%s\n' "625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f" ;;
+            arm64) printf '%s\n' "f9d17b1a3568a74cf5ff519f43de64dd6b90460fb0fc875324b3df8aba991428" ;;
             *) return 1 ;;
         esac
     else
@@ -347,10 +348,13 @@ kokoro_caddy_install_service() {
 }
 
 kokoro_caddy_unit_content() {
-    local caddy_bin caddyfile
+    local caddy_bin caddyfile mem_mib sandbox go_env
     kokoro_validate_service_paths
     caddy_bin="$(kokoro_cfg '.paths.caddy_bin')"
     caddyfile="$(kokoro_cfg '.paths.caddyfile')"
+    mem_mib="$(kokoro_runtime_host_mem_mib)" || return 1
+    sandbox="$(kokoro_runtime_systemd_sandbox caddy)" || return 1
+    go_env="$(kokoro_runtime_go_env caddy "$mem_mib")" || return 1
     cat <<EOF
 [Unit]
 Description=Caddy Service (kokoro-xray)
@@ -361,12 +365,11 @@ Wants=network-online.target
 Type=notify
 User=kokoro-caddy
 Group=kokoro-caddy
-AmbientCapabilities=CAP_NET_BIND_SERVICE
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE
-NoNewPrivileges=true
+${sandbox}
 StateDirectory=kokoro-caddy
 StateDirectoryMode=0700
 Environment=HOME=/var/lib/kokoro-caddy
+${go_env}
 StandardInput=file:${caddyfile}
 ExecStart=${caddy_bin} run --adapter caddyfile --config -
 ExecReload=${caddy_bin} reload --adapter caddyfile --config - --force

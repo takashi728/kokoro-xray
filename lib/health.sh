@@ -4,26 +4,49 @@
 source "$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/common.sh"
 source "${KOKORO_ROOT}/lib/caddy.sh"
 
-kokoro_health_kernel_cve() {
-    local id="${KOKORO_OS_ID:-}" ver="${KOKORO_OS_VER:-}"
-    local rel base abi safe="" safe_abi="" fixed=false mptcp migrate
-    if [[ -z "$id" ]]; then
-        if [[ -f /etc/os-release ]]; then
-            # shellcheck disable=SC1091
-            . /etc/os-release
-            id="${ID:-}"
-            ver="${VERSION_ID:-}"
-        fi
-    fi
-    rel="$(uname -r)"
+# Pure: map (distro id, version, kernel release) -> "safe|safe_abi|cves".
+# Floors cover CVE-2026-98432 (MPTCP), CVE-2026-139281 (IPv6 nf_conntrack),
+# and CVE-2026-143532 (SO_REUSEPORT bind cache, where released by distro).
+kokoro_kernel_cve_floor() { # id ver rel
+    local id="${1:-}" ver="${2:-}" rel="${3:-}"
     case "$id:$ver" in
-        debian:12) safe="6.1.190" ;;
-        debian:13) safe="6.12.113" ;;
-        ubuntu:22.04) safe="5.15.0" safe_abi="203" ;;
-        ubuntu:24.04) safe="6.8.0" safe_abi="149" ;;
-        ubuntu:26.04) safe="7.0.0" safe_abi="43" ;;
+        debian:12)
+            if [[ "$rel" == 6.12.* ]]; then
+                printf '6.12.121||CVE-2026-98432/CVE-2026-139281/CVE-2026-143532\n'
+            else
+                printf '6.1.194||CVE-2026-98432/CVE-2026-139281/CVE-2026-143532\n'
+            fi
+            ;;
+        debian:13)
+            printf '6.12.121||CVE-2026-98432/CVE-2026-139281/CVE-2026-143532\n'
+            ;;
+        ubuntu:22.04)
+            printf '5.15.0|217|CVE-2026-98432/CVE-2026-139281\n'
+            ;;
+        ubuntu:24.04)
+            printf '6.8.0|163|CVE-2026-98432/CVE-2026-139281\n'
+            ;;
+        ubuntu:26.04)
+            printf '7.0.0|56|CVE-2026-98432/CVE-2026-139281\n'
+            ;;
+        ubuntu:26.10)
+            printf '7.3.0|23|CVE-2026-98432/CVE-2026-139281\n'
+            ;;
+        *) return 1 ;;
     esac
-    [[ -n "$safe" ]] || return 0
+}
+
+# Pure: evaluate (id, ver, rel) -> "ok" | "skip" | "warn|<rel>|<floor>|<cves>".
+kokoro_kernel_cve_eval() { # id ver rel
+    local id="${1:-}" ver="${2:-}" rel="${3:-}"
+    local floor_line safe safe_abi cves base abi fixed=false norm_rel
+
+    floor_line="$(kokoro_kernel_cve_floor "$id" "$ver" "$rel")" || {
+        printf 'skip\n'
+        return 0
+    }
+    IFS='|' read -r safe safe_abi cves <<<"$floor_line"
+
     if [[ "$id" == "ubuntu" && "$rel" == *-* ]]; then
         base="${rel%%-*}"
         abi="${rel#*-}"
@@ -35,15 +58,39 @@ kokoro_health_kernel_cve() {
              kokoro_version_ge "$base" "$safe"; then
             fixed=true
         fi
+        norm_rel="$rel"
     else
-        rel="${rel%%-*}"
-        rel="${rel%%+*}"
-        kokoro_version_ge "$rel" "$safe" && fixed=true
+        norm_rel="${rel%%-*}"
+        norm_rel="${norm_rel%%+*}"
+        kokoro_version_ge "$norm_rel" "$safe" && fixed=true
     fi
+
+    if [[ "$fixed" == "true" ]]; then
+        printf 'ok\n'
+    else
+        printf 'warn|%s|%s|%s\n' "$norm_rel" "${safe}${safe_abi:+-$safe_abi}" "$cves"
+    fi
+}
+
+kokoro_health_kernel_cve() {
+    local id="${KOKORO_OS_ID:-}" ver="${KOKORO_OS_VER:-}"
+    local rel result status disp_rel floor cves mptcp migrate
+    if [[ -z "$id" ]]; then
+        if [[ -f /etc/os-release ]]; then
+            # shellcheck disable=SC1091
+            . /etc/os-release
+            id="${ID:-}"
+            ver="${VERSION_ID:-}"
+        fi
+    fi
+    rel="$(uname -r)"
+    result="$(kokoro_kernel_cve_eval "$id" "$ver" "$rel")"
+    IFS='|' read -r status disp_rel floor cves <<<"$result"
+    [[ "$status" == "warn" ]] || return 0
+
     mptcp="$(sysctl -n net.mptcp.enabled 2>/dev/null || echo unknown)"
     migrate="$(sysctl -n net.ipv4.tcp_migrate_req 2>/dev/null || echo unknown)"
-    [[ "$fixed" == "true" ]] ||
-    echo "kernel:   ${rel} is below the CVE-2026-98432 fix ${safe}${safe_abi:+-$safe_abi} (mptcp=${mptcp}, migrate_req=${migrate})"
+    echo "kernel:   ${disp_rel} is below the ${cves} fix ${floor} (mptcp=${mptcp}, migrate_req=${migrate})"
 }
 
 kokoro_health() {
@@ -63,10 +110,11 @@ kokoro_health() {
             || echo "network:  tuning suboptimal (run: kokoro-xray tune)"
     fi
 
+    kokoro_health_kernel_cve
+
     if [[ "$role" == "edge" ]]; then
         local mode
         mode="$(kokoro_cfg '.inbound.mode')"
-        kokoro_health_kernel_cve
         echo "vless enc: $(kokoro_cfg '.inbound.vless_encryption.enabled // false')"
         echo "hysteria:  $(kokoro_cfg '.inbound.hysteria.enabled // false')"
         if kokoro_raw_tls_enabled; then

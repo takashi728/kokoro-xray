@@ -157,7 +157,9 @@ EOF
     fi
 }
 
-kokoro_network_tfo_want() { echo 3; }
+# Pure: server-side TFO only (bit 1 = 2); avoids client-side TFO UAF (CVE-2026-98374)
+# and outbound middlebox blackholing while keeping inbound listener TFO active.
+kokoro_network_tfo_want() { echo 2; }
 
 kokoro_network_qdisc_want() { echo "fq"; }
 
@@ -681,7 +683,7 @@ kokoro_network_tune() {
 kokoro-xray tune — high-BDP proxy network, NIC, and DNS tuning
 
 Checks and applies (persisted in /etc/sysctl.d/ and kokoro-network-tune.service):
-  - TCP Fast Open (3), BBR/BBR2 + fq qdisc (limit 20000, flow_limit 1024)
+  - TCP Fast Open (2, server-side only), BBR/BBR2 + fq qdisc (limit 20000, flow_limit 1024)
   - RAM-tiered socket/TCP/UDP buffers (up to 64 MiB), tcp_notsent_lowat, MTU probing, and softirq/listen backlogs
   - Single-queue NIC RPS/RFS distribution and txqueuelen=4096
   - Optional: --fast-dns configures 1.1.1.1 via systemd-resolved, openresolv, resolvconf, or /etc/resolv.conf
