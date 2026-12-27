@@ -3,6 +3,7 @@
 
 source "$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/common.sh"
 source "${KOKORO_ROOT}/lib/geodata.sh"
+source "${KOKORO_ROOT}/lib/runtime-policy.sh"
 
 kokoro_xray_load_paths() {
     dest="$(kokoro_cfg '.paths.xray_bin')"
@@ -55,9 +56,12 @@ kokoro_xray_install_service() {
 }
 
 kokoro_xray_unit_content() {
-    local bin
+    local bin mem_mib sandbox go_env
     bin="$(kokoro_cfg '.paths.xray_bin')"
     kokoro_validate_service_paths
+    mem_mib="$(kokoro_runtime_host_mem_mib)" || return 1
+    sandbox="$(kokoro_runtime_systemd_sandbox xray)" || return 1
+    go_env="$(kokoro_runtime_go_env xray "$mem_mib")" || return 1
     cat <<EOF
 [Unit]
 Description=Xray Service (kokoro-xray)
@@ -67,9 +71,8 @@ After=network.target
 Type=simple
 User=kokoro-xray
 Group=kokoro-xray
-AmbientCapabilities=CAP_NET_BIND_SERVICE
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE
-NoNewPrivileges=true
+${sandbox}
+${go_env}
 ExecStartPre=+/usr/local/libexec/kokoro-xray-input --stage
 ExecStart=${bin} run -config /run/kokoro-xray-input/config.json
 Restart=on-failure

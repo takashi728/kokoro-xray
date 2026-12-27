@@ -55,7 +55,8 @@ test_sysctl_write() {
     KOKORO_MOD_BBR="${tmp}/kokoro-bbr.conf"
 
     kokoro_network_tune_write "bbr" 6144
-    grep -Fxq 'net.ipv4.tcp_fastopen = 3' "${KOKORO_SYSCTL_NET}"
+    grep -Fxq 'net.ipv4.tcp_fastopen = 2' "${KOKORO_SYSCTL_NET}"
+    grep -Fxq 'net.ipv6.tcp_fastopen = 2' "${KOKORO_SYSCTL_NET}"
     grep -Fxq 'net.ipv4.tcp_congestion_control = bbr' "${KOKORO_SYSCTL_NET}"
     grep -Fxq 'net.core.default_qdisc = fq' "${KOKORO_SYSCTL_NET}"
     grep -Fxq 'net.ipv4.tcp_slow_start_after_idle = 0' "${KOKORO_SYSCTL_NET}"
