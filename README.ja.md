@@ -22,7 +22,7 @@ Debian / Ubuntu 向けの軽量 Xray エッジ・エグジット管理ツール�
 - エッジノードで `443/tcp` を開放（TLS ACME 利用時は `80/tcp` も開放）
 - Hysteria2 利用時は UDP ポート（デフォルト `443,20000-20020/udp`）と DNS-only ドメインを用意
 - エッジ + エグジット利用時はエグジットの UDP ポート（デフォルト `51820/udp`）を開放
-- Xray-core `v26.11.9` 以降
+- Xray-core `v26.12.22`（サーバー固定版。クライアントは `v26.11.9` 以降対応）
 
 ## インストール・更新
 
@@ -205,11 +205,11 @@ sudo kokoro-xray apply
 | `hysteria speed [--up SPEED] [--down SPEED] \| reset` | Hysteria2 の Brutal 帯域上限を設定・リセット |
 | `xhttp-split on\|off\|domain NAME` | XHTTP split の切替・split ドメイン設定 |
 | `outbound-proxy` | カスタム送信プロキシの追加・編集・削除 |
-| `status` | サービスと設定のステータスを表示 |
+| `status` | サービス・設定・カーネル CVE の状態を表示 |
 | `validate` | レンダリングされた設定を検証 |
 | `geodata` | ジオデータファイルを更新 |
 | `firewall status\|apply` | UFW の状態表示・ルール再適用 |
-| `tune [--fast-dns] [--check]` | 高 BDP バッファ・NIC・任意 `1.1.1.1` DNS チューニング |
+| `tune [--fast-dns] [--check]` | サーバー専用 TFO (`2`)・BBR+fq・高 BDP バッファ・NIC・任意 `1.1.1.1` DNS チューニング |
 | `reality scan [--apply\|--select]` | REALITY ターゲットをプロブ・選択 |
 | `vless-encryption on\|off\|status` | VLESS ペイロード暗号化の管理 |
 | `tor on\|off` | エグジットノードの Tor ルーティング切替 |
@@ -227,7 +227,9 @@ sudo kokoro-xray apply
 
 ## 備考
 
-- Xray-core とデフォルトの Caddy バイナリはピン留め SHA-256 ダイジェストで検証されるにゃ（カスタム Caddy 版のみソースからビルドし、ディストロの Go が古い場合は `/usr/local/kokoro-go` を使うにゃ）。
+- Xray-core（`v26.12.22`）とデフォルトの Caddy バイナリはピン留め SHA-256 ダイジェストで検証されるにゃ（カスタム Caddy 版のみソースからビルドし、ディストロの Go が古い場合は `/usr/local/kokoro-go` の管理版 Go `1.26.12` を使うにゃ）。
+- `xray.service` と `caddy.service` は systemd サンドボックス（`ProtectSystem=strict`・`PrivateTmp`・`PrivateDevices`・`MemoryDenyWriteExecute`・`SystemCallFilter=@system-service` + `EPERM`）と RAM 階層別 Go GC 制限（`GOMEMLIMIT` / `GOGC`、合計でホスト RAM の 75% 以下）で稼働するにゃ。
+- `kokoro-xray status` はエッジ・エグジット両ノードで Linux カーネルの CVE 修正下限をチェックし、`kokoro-xray tune` は TCP Fast Open をサーバー側のみ（`tcp_fastopen = 2`）に制限するにゃ。
 - 2 CPU / 4 GiB RAM 以下の VPS では必要に応じて RAM 相当までスワップを自動確保するにゃ。
 - UFW を有効化すると受信拒否・送信許可がデフォルトになるにゃ。
 

@@ -18,7 +18,7 @@ Lightweight shell manager for Xray edge/exit deployments on Debian and Ubuntu. S
 - Open `443/tcp` on edge nodes (`80/tcp` as well when TLS ACME is enabled)
 - Open Hysteria2 UDP ports when enabled (default `443,20000-20020/udp`) with a DNS-only domain
 - Open exit UDP port for edge + exit (default `51820/udp`)
-- Xray-core `v26.11.9` or newer
+- Xray-core `v26.12.22` (pinned on server; `v26.11.9+` clients supported)
 
 ## Install & Update
 
@@ -212,11 +212,11 @@ Use `KOKORO_PUBLIC_ADDRESS` to override public IPv4 detection.
 | `hysteria speed [--up SPEED] [--down SPEED] \| reset` | Set or reset Hysteria2 Brutal speed caps |
 | `xhttp-split on\|off\|domain NAME` | Toggle XHTTP split mode or set split domain |
 | `outbound-proxy` | Add, edit, or remove custom outbound proxy |
-| `status` | Show service and config status |
+| `status` | Show service, config, and kernel CVE status |
 | `validate` | Validate rendered configs |
 | `geodata` | Update geo data files |
 | `firewall status\|apply` | Show or re-apply UFW rules |
-| `tune [--fast-dns] [--check]` | Apply or verify high-BDP buffer, NIC, and optional `1.1.1.1` DNS tuning |
+| `tune [--fast-dns] [--check]` | Apply or verify server-only TFO (`2`), BBR+fq, high-BDP buffers, NIC, and optional `1.1.1.1` DNS tuning |
 | `reality scan [--apply\|--select]` | Probe and select REALITY target |
 | `vless-encryption on\|off\|status` | Manage VLESS payload encryption |
 | `tor on\|off` | Toggle exit-node Tor routing |
@@ -234,7 +234,9 @@ Use `KOKORO_PUBLIC_ADDRESS` to override public IPv4 detection.
 
 ## Notes
 
-- Xray-core and default Caddy binaries are verified against pinned SHA-256 digests (custom Caddy versions build from source with a managed Go toolchain under `/usr/local/kokoro-go` if distro Go is too old).
+- Xray-core (`v26.12.22`) and default Caddy binaries are verified against pinned SHA-256 digests (custom Caddy builds use a managed Go `1.26.12` toolchain under `/usr/local/kokoro-go` if distro Go is older).
+- `xray.service` and `caddy.service` run with systemd sandboxing (`ProtectSystem=strict`, `PrivateTmp`, `PrivateDevices`, `MemoryDenyWriteExecute`, `SystemCallFilter=@system-service` with `EPERM`) and RAM-tiered Go GC limits (`GOMEMLIMIT` / `GOGC`, combined budget `<= 75%` of host RAM).
+- `kokoro-xray status` checks Linux kernel CVE patch floors on both edge and exit nodes; `kokoro-xray tune` restricts TCP Fast Open to server-side only (`tcp_fastopen = 2`).
 - Hosts with at most 2 CPUs and 4 GiB RAM automatically top up swap to match RAM size when needed.
 - UFW defaults to deny incoming and allow outgoing when enabled.
 
