@@ -34,6 +34,24 @@
     "reverse": {
       "enabled": false,
       "port": 51413
+    },
+    "xdrive": {
+      "enabled": false,
+      "service": "s3",
+      "remote_folder": "kokoro-xdrive",
+      "alpn": "",
+      "s3": {
+        "endpoint": "",
+        "region": "auto",
+        "bucket": "",
+        "path_style": true
+      },
+      "template": null,
+      "poll_interval_ms": 0,
+      "max_poll_interval_ms": 0,
+      "flush_interval_ms": 0,
+      "segment_bytes": 0,
+      "concurrency": 0
     }
   },
   "caddy": {

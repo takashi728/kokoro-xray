@@ -5,6 +5,7 @@ source "$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/common.sh"
 source "${KOKORO_ROOT}/lib/firewall.sh"
 source "${KOKORO_ROOT}/lib/fallback.sh"
 source "${KOKORO_ROOT}/lib/reverse.sh"
+source "${KOKORO_ROOT}/lib/xdrive.sh"
 
 kokoro_preflight() {
     local role mode
@@ -104,6 +105,10 @@ kokoro_preflight_edge() {
         if [[ "$(kokoro_cfg '.multinode.enabled // false')" == "true" ]]; then
             kokoro_warn "VLESS reverse listens on the edge IP while multinode outbound traffic exits from the exit node IP"
         fi
+    fi
+
+    if [[ "$(kokoro_cfg '.inbound.xdrive.enabled // false')" == "true" ]]; then
+        kokoro_xdrive_validate_config
     fi
 
     if [[ "$(kokoro_cfg '.tor.enabled')" == "true" ]]; then

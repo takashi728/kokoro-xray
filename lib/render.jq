@@ -44,6 +44,59 @@ def vless_decryption:
   else "none"
   end;
 
+def xdrive_enabled: cfg.inbound.xdrive.enabled == true;
+def xdrive_service: cfg.inbound.xdrive.service;
+def xdrive_alpn: cfg.inbound.xdrive.alpn // "";
+def xdrive_clients:
+  [{ id: sec.inbound.uuid, flow: "" }]
+  + (if reverse_enabled then [{
+       id: sec.inbound.reverse_uuid,
+       flow: "",
+       reverse: { tag: "REVERSE_OUT" }
+     }] else [] end);
+def xdrive_settings:
+  ({
+    service: xdrive_service,
+    remoteFolder: cfg.inbound.xdrive.remote_folder
+  }
+  + (if xdrive_service == "local" then {} else { secrets: (sec.inbound.xdrive.secrets // []) } end)
+  + (if xdrive_service == "s3" then {
+       s3: {
+         endpoint: cfg.inbound.xdrive.s3.endpoint,
+         region: cfg.inbound.xdrive.s3.region,
+         bucket: cfg.inbound.xdrive.s3.bucket,
+         pathStyle: (if cfg.inbound.xdrive.s3.path_style == null then true else cfg.inbound.xdrive.s3.path_style end)
+       }
+     } else {} end)
+  + (if xdrive_service == "template" then { template: cfg.inbound.xdrive.template } else {} end)
+  + (if (cfg.inbound.xdrive.poll_interval_ms // 0) > 0 then { pollIntervalMs: cfg.inbound.xdrive.poll_interval_ms } else {} end)
+  + (if (cfg.inbound.xdrive.max_poll_interval_ms // 0) > 0 then { maxPollIntervalMs: cfg.inbound.xdrive.max_poll_interval_ms } else {} end)
+  + (if (cfg.inbound.xdrive.flush_interval_ms // 0) > 0 then { flushIntervalMs: cfg.inbound.xdrive.flush_interval_ms } else {} end)
+  + (if (cfg.inbound.xdrive.segment_bytes // 0) > 0 then { segmentBytes: cfg.inbound.xdrive.segment_bytes } else {} end)
+  + (if (cfg.inbound.xdrive.concurrency // 0) > 0 then { concurrency: cfg.inbound.xdrive.concurrency } else {} end));
+def xdrive_stream_settings:
+  if xdrive_service == "local" then
+    { network: "xdrive", security: "none", xdriveSettings: xdrive_settings }
+  else
+    {
+      network: "xdrive",
+      security: "tls",
+      tlsSettings: ({ fingerprint: "chrome" } + (if xdrive_alpn == "h3" then { alpn: ["h3"] } else {} end)),
+      xdriveSettings: xdrive_settings
+    }
+  end;
+def xdrive_inbound: {
+  tag: "XDRIVE_IN",
+  port: 1,
+  protocol: "vless",
+  settings: {
+    clients: xdrive_clients,
+    decryption: vless_decryption
+  },
+  streamSettings: xdrive_stream_settings,
+  sniffing: { enabled: true, destOverride: ["http", "tls", "quic"] }
+};
+
 def log_block: { log: { loglevel: "warning" } };
 
 def policy_block: {
@@ -323,7 +376,8 @@ def edge_inbounds:
    elif mode == "reality" or mode == "both" then [reality_inbound] else [] end)
   + (if mode == "tls" or mode == "both" then [tls_inbound] else [] end)
   + (if hysteria_enabled then [hysteria_inbound] else [] end)
-  + (if reverse_enabled then [reverse_public_inbound] else [] end);
+  + (if reverse_enabled then [reverse_public_inbound] else [] end)
+  + (if xdrive_enabled then [xdrive_inbound] else [] end);
 
 def edge_config: log_block + {
   inbounds: edge_inbounds,

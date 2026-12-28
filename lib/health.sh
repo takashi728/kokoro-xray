@@ -122,6 +122,11 @@ kokoro_health() {
         else
             echo "reverse:   false"
         fi
+        if [[ "$(kokoro_cfg '.inbound.xdrive.enabled // false')" == "true" ]]; then
+            echo "xdrive:    enabled ($(kokoro_cfg '.inbound.xdrive.service'))"
+        else
+            echo "xdrive:    false"
+        fi
         if kokoro_raw_tls_enabled; then
             echo "fallback: $(systemctl is-active kokoro-fallback.service 2>/dev/null || echo unknown)"
             echo "raw TLS:  TLS + Vision; VLESS payload encryption off (fallback requirement)"

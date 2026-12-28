@@ -107,6 +107,10 @@ kokoro_dispatch() {
             source "${KOKORO_ROOT}/lib/reverse.sh"
             kokoro_reverse_cli "$@"
             ;;
+        xdrive)
+            source "${KOKORO_ROOT}/lib/xdrive.sh"
+            kokoro_xdrive_cli "$@"
+            ;;
         reality)
             case "${1:-}" in
                 scan) shift; exec bash "${KOKORO_ROOT}/roles/reality-scan.sh" "$@" ;;

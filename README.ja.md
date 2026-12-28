@@ -13,6 +13,7 @@ Debian / Ubuntu 向けの軽量 Xray エッジ・エグジット管理ツール�
 - **エッジ単一ノード**: VLESS `raw` (Vision) または `xhttp`（`reality` / `tls` / `both`）
 - **XHTTP split & ラウンドロビン**: 上り・下り分離と複数経路バランシング（[docs/xhttp-split.md](docs/xhttp-split.md)、[docs/xhttp-round-robin.md](docs/xhttp-round-robin.md)）
 - **VLESS Reverse**: CGNAT / 多段 NAT 下で qBittorrent などの TCP+UDP 着信ポート転送に対応（[docs/vless-reverse.md](docs/vless-reverse.md)）
+- **XDrive**: S3/R2・Google Drive・HTTP/WebDAV テンプレート経由で受信ポート不要のゼロポートリレー（VLESS 暗号化必須、[docs/xdrive.md](docs/xdrive.md)）
 - **Hysteria2**: UDP ポートホッピング＋Salamander 難読化の並列稼働（任意）
 - **エッジ + エグジット**: WireGuard トンネル連携、エグジット側 Tor ルーティング（任意）
 - **カスタム送信プロキシ**: ドメイン / `geosite:` / `geoip:` / プリセットで SOCKS5・HTTP CONNECT を振り分け（任意）
@@ -160,7 +161,8 @@ kokoro-xray link
 | TLS Xray JSON | `kokoro-xray link --json tls` |
 | Hysteria2 Xray JSON（全ホップ範囲） | `kokoro-xray link --json hysteria` |
 | XHTTP split Xray JSON | `kokoro-xray link --json xhttp-split <UP> [DOWN]` |
-| VLESS Reverse（TCP+UDP 着信ポート転送） | `reality` / `tls` / `xhttp-split` の JSON 出力に `--reverse`（または `--reverse-port PORT`）を追加 |
+| VLESS Reverse（TCP+UDP 着信ポート転送） | `reality` / `tls` / `xhttp-split` / `xdrive` の JSON 出力に `--reverse`（または `--reverse-port PORT`）を追加 |
+| XDrive Xray JSON（受信ポート不要リレー） | `kokoro-xray link --json xdrive` |
 | マルチパスバランサ JSON（HY2 + direct + split） | `kokoro-xray link --json round-robin <DIRECT_IP> <UP> <DOWN>` |
 | Linux TUN モード付き JSON | 任意の `--json` に `--tun`（`systemd-resolved` なしは `--tun-no-dns`）を追加 |
 
@@ -209,10 +211,11 @@ sudo kokoro-xray apply
 | `exit [--keep-secrets]` | エグジットノードをインストールまたは更新 |
 | `apply` | 設定をレンダリング、検証し、サービスをリロード |
 | `pair` | エッジ/エグジット間の WireGuard ピア情報を交換 |
-| `link [--json tls\|reality\|hysteria\|xhttp-split\|round-robin] [--up SPEED] [--down SPEED] [--tun]` | 共有リンクまたは Xray JSON を出力 |
+| `link [--json tls\|reality\|hysteria\|xhttp-split\|round-robin\|xdrive] [--up SPEED] [--down SPEED] [--tun]` | 共有リンクまたは Xray JSON を出力 |
 | `hysteria speed [--up SPEED] [--down SPEED] \| reset` | Hysteria2 の Brutal 帯域上限を設定・リセット |
 | `xhttp-split on\|off\|domain NAME` | XHTTP split の切替・split ドメイン設定 |
 | `reverse on [PORT]\|off\|port PORT\|rotate\|status` | VLESS Reverse（TCP+UDP 着信ポート転送）の管理 |
+| `xdrive s3\|google-drive\|template\|on\|off\|status` | XDrive クラウドストレージ中継トランスポートの管理 |
 | `outbound-proxy` | カスタム送信プロキシの追加・編集・削除 |
 | `status` | サービス・設定・カーネル CVE の状態を表示 |
 | `validate` | レンダリングされた設定を検証 |

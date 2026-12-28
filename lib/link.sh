@@ -507,6 +507,206 @@ kokoro_link_reality_json() {
         "$public_key" "$short_id" "$path" "$uuid" "$encryption"
 }
 
+kokoro_link_xdrive_json() {
+    kokoro_ensure_state
+    [[ "$(kokoro_cfg '.role')" == "edge" ]] || return 1
+    [[ "$(kokoro_cfg '.inbound.xdrive.enabled // false')" == "true" ]] || return 1
+    [[ "$(kokoro_cfg '.inbound.vless_encryption.enabled // false')" == "true" ]] || return 1
+    source "${KOKORO_ROOT}/lib/xdrive.sh"
+    kokoro_xdrive_validate_config
+    local uuid encryption
+    uuid="$(kokoro_sec '.inbound.uuid')"
+    encryption="$(kokoro_sec '.inbound.vless_encryption.encryption')"
+    [[ -n "$uuid" && "$uuid" != "null" && -n "$encryption" && "$encryption" != "null" ]] || return 1
+
+    jq -n \
+        --slurpfile cfg "$KOKORO_CONFIG" \
+        --slurpfile sec "$KOKORO_SECRETS" \
+        --slurpfile presets "${KOKORO_ROOT}/data/outbound-proxy-presets.json" \
+        --argjson proxy_domains "$(kokoro_sec '.outbound_proxy.domains // []')" \
+        '
+          def cfg: $cfg[0];
+          def sec: $sec[0];
+          def xdrive_service: cfg.inbound.xdrive.service;
+          def xdrive_alpn: cfg.inbound.xdrive.alpn // "";
+          def xdrive_settings:
+            ({
+              service: xdrive_service,
+              remoteFolder: cfg.inbound.xdrive.remote_folder
+            }
+            + (if xdrive_service == "local" then {} else { secrets: (sec.inbound.xdrive.secrets // []) } end)
+            + (if xdrive_service == "s3" then {
+                 s3: {
+                   endpoint: cfg.inbound.xdrive.s3.endpoint,
+                   region: cfg.inbound.xdrive.s3.region,
+                   bucket: cfg.inbound.xdrive.s3.bucket,
+                   pathStyle: (if cfg.inbound.xdrive.s3.path_style == null then true else cfg.inbound.xdrive.s3.path_style end)
+                 }
+               } else {} end)
+            + (if xdrive_service == "template" then { template: cfg.inbound.xdrive.template } else {} end)
+            + (if (cfg.inbound.xdrive.poll_interval_ms // 0) > 0 then { pollIntervalMs: cfg.inbound.xdrive.poll_interval_ms } else {} end)
+            + (if (cfg.inbound.xdrive.max_poll_interval_ms // 0) > 0 then { maxPollIntervalMs: cfg.inbound.xdrive.max_poll_interval_ms } else {} end)
+            + (if (cfg.inbound.xdrive.flush_interval_ms // 0) > 0 then { flushIntervalMs: cfg.inbound.xdrive.flush_interval_ms } else {} end)
+            + (if (cfg.inbound.xdrive.segment_bytes // 0) > 0 then { segmentBytes: cfg.inbound.xdrive.segment_bytes } else {} end)
+            + (if (cfg.inbound.xdrive.concurrency // 0) > 0 then { concurrency: cfg.inbound.xdrive.concurrency } else {} end));
+
+          def stream_settings:
+            if xdrive_service == "local" then
+              { network: "xdrive", security: "none", xdriveSettings: xdrive_settings }
+            else
+              {
+                network: "xdrive",
+                security: "tls",
+                tlsSettings: ({ fingerprint: "chrome" } + (if xdrive_alpn == "h3" then { alpn: ["h3"] } else {} end)),
+                xdriveSettings: xdrive_settings
+              }
+            end;
+
+          def routing_rules: [
+            {
+              type: "field",
+              domain: ["geosite:category-ads-all"],
+              outboundTag: "BLOCK"
+            },
+            {
+              type: "field",
+              domain: [
+                "domain:dns.google",
+                "domain:dns.google.com",
+                "domain:doh.google",
+                "domain:google-public-dns-a.google.com",
+                "domain:google-public-dns-b.google.com"
+              ],
+              outboundTag: "BLOCK"
+            },
+            {
+              type: "field",
+              ip: [
+                "8.8.8.8",
+                "8.8.4.4",
+                "2001:4860:4860::8888",
+                "2001:4860:4860::8844"
+              ],
+              outboundTag: "BLOCK"
+            },
+            {
+              type: "field",
+              domain: [
+                "geosite:google",
+                "geosite:youtube",
+                "domain:gmail.com",
+                "domain:gemini.google.com",
+                "domain:gemini.google",
+                "domain:googleapis.cn",
+                "domain:googleapis-cn.com",
+                "domain:gstatic.cn",
+                "domain:gstatic-cn.com"
+              ],
+              outboundTag: "kokoro-xdrive"
+            },
+            {
+              type: "field",
+              ip: ["geoip:private"],
+              outboundTag: "BLOCK"
+            },
+            {
+              type: "field",
+              domain: ["geosite:private"],
+              outboundTag: "BLOCK"
+            },
+            (
+              [$presets[0][][] | select(. as $domain | $proxy_domains | index($domain))] | unique |
+              if length > 0 then {type: "field", domain: ., outboundTag: "kokoro-xdrive"} else empty end
+            ),
+            {
+              type: "field",
+              domain: [
+                "geosite:cn",
+                "geosite:geolocation-cn",
+                "regexp:.*\\.ru$",
+                "regexp:.*\\.su$",
+                "regexp:.*\\.xn--p1ai$"
+              ],
+              outboundTag: "BLOCK"
+            },
+            {
+              type: "field",
+              ip: ["geoip:cn"],
+              outboundTag: "BLOCK"
+            },
+            {
+              type: "field",
+              ip: ["geoip:ru"],
+              outboundTag: "BLOCK"
+            },
+            {
+              type: "field",
+              network: "tcp,udp",
+              outboundTag: "kokoro-xdrive"
+            }
+          ];
+
+          {
+            log: { loglevel: "warning" },
+            policy: {
+              levels: {
+                "0": {
+                  handshake: 4,
+                  connIdle: 300,
+                  bufferSize: 512
+                }
+              }
+            },
+            dns: {
+              servers: ["https://cloudflare-dns.com/dns-query"],
+              queryStrategy: "UseIP"
+            },
+            inbounds: [
+              {
+                tag: "socks-in",
+                listen: "127.0.0.1",
+                port: 10808,
+                protocol: "socks",
+                settings: { udp: true },
+                sniffing: { enabled: true, destOverride: ["http", "tls", "quic"], routeOnly: true }
+              },
+              {
+                tag: "http-in",
+                listen: "127.0.0.1",
+                port: 10809,
+                protocol: "http",
+                sniffing: { enabled: true, destOverride: ["http", "tls", "quic"], routeOnly: true }
+              }
+            ],
+            outbounds: [
+              {
+                tag: "kokoro-xdrive",
+                protocol: "vless",
+                settings: {
+                  address: "127.0.0.1",
+                  port: 443,
+                  id: sec.inbound.uuid,
+                  encryption: sec.inbound.vless_encryption.encryption,
+                  flow: "",
+                  multiplex: {
+                    maxInnerConns: 128,
+                    xudpMaxInnerConns: 128,
+                    xudpProxyUDP443: "allow"
+                  }
+                },
+                streamSettings: stream_settings
+              },
+              { tag: "DIRECT", protocol: "freedom" },
+              { tag: "BLOCK", protocol: "blackhole" }
+            ],
+            routing: {
+              domainStrategy: "IPIfNonMatch",
+              rules: routing_rules
+            }
+          }
+        '
+}
+
 kokoro_link_xhttp_leg() {
     local spec="$1" role="${2:-single}" h3_up_mbps="${3:-0}" kind="${1%%=*}" address="" xhttp_mode="auto" leg_h3_up=0
     case "$kind" in
@@ -649,8 +849,16 @@ kokoro_link_apply_tun() {
     jq --argjson auto_dns "$auto_dns" '
       def is_ip:
         test("^[0-9]+(\\.[0-9]+){3}$") or contains(":");
+      def extract_host:
+        select(type == "string" and length > 0)
+        | try (capture("^https?://(?<h>[^/:?#]+)").h) catch empty;
       ([
         (.outbounds[]? | .settings.address),
+        (.outbounds[]? | .streamSettings.xdriveSettings.s3.endpoint? | extract_host),
+        (if any(.outbounds[]?; .streamSettings.xdriveSettings.service? == "google-drive") then
+          "www.googleapis.com", "oauth2.googleapis.com"
+         else empty end),
+        (.outbounds[]? | .streamSettings.xdriveSettings.template? | objects | (.put?.url?, .get?.url?, .delete?.url?, .list?.url?) | extract_host),
         (.outbounds[]? | .streamSettings.xhttpSettings.downloadSettings.address)
       ] | map(select(type == "string" and length > 0 and (is_ip | not)) | ascii_downcase) | unique) as $server_domains
       | ($server_domains | map("full:" + .)) as $full_domains
@@ -718,6 +926,7 @@ kokoro_link_apply_reverse() {
                     ""
                 end
               )
+            | .settings |= del(.multiplex)
             | .settings.reverse = { tag: "REVERSE_IN" }
           ) as $bridge
         | .outbounds += [
@@ -814,8 +1023,8 @@ kokoro_link_show() {
                         ;;
                     *)
                         if [[ $# -ge 2 && "${2:-}" != -* ]]; then
-                            [[ "$2" == "tls" || "$2" == "reality" || "$2" == "hysteria" ]] ||
-                                kokoro_die "unknown JSON profile: $2 (expected tls, reality, or hysteria)"
+                            [[ "$2" == "tls" || "$2" == "reality" || "$2" == "hysteria" || "$2" == "xdrive" ]] ||
+                                kokoro_die "unknown JSON profile: $2 (expected tls, reality, hysteria, or xdrive)"
                             json_profile="$2"
                             shift 2
                         else
@@ -832,19 +1041,19 @@ kokoro-xray link — proxy share URLs
 Usage:
   kokoro-xray link [--up SPEED] [--down SPEED]
   kokoro-xray link --qr [--up SPEED] [--down SPEED]
-  kokoro-xray link --json [tls|reality|hysteria] [--up SPEED] [--down SPEED] [--tun|--tun-no-dns] [--reverse] [--reverse-port PORT]
+  kokoro-xray link --json [tls|reality|hysteria|xdrive] [--up SPEED] [--down SPEED] [--tun|--tun-no-dns] [--reverse] [--reverse-port PORT]
   kokoro-xray link --json xhttp-split UP [DOWN] [--up SPEED] [--tun|--tun-no-dns] [--reverse] [--reverse-port PORT]
   kokoro-xray link --json round-robin [--strategy leastPing|roundRobin] [--up SPEED] [--down SPEED] DIRECT_IP UP DOWN [--tun|--tun-no-dns]
 
 Options:
   --qr                    Print terminal QR codes (requires qrencode)
-  --json [tls|reality|hysteria]
+  --json [tls|reality|hysteria|xdrive]
                           Print a full Xray client JSON profile
   --up SPEED              Override HY2 client upload speed (or XHTTP H3 force-brutal upload)
   --down SPEED            Override Hysteria2 client download speed (Mbps, or 100m/1gbps/0)
   --tun                   Add native Linux TUN inbound + DNS rules to JSON export
   --tun-no-dns            Same as --tun with autoSystemDnsToGateway=false
-  --reverse               Add VLESS Reverse bridge + loopback redirect (reality, tls, xhttp-split)
+  --reverse               Add VLESS Reverse bridge + loopback redirect (reality, tls, xhttp-split, xdrive)
   --reverse-port PORT     Local TCP+UDP port for --reverse (defaults to server reverse port)
   UP / DOWN               reality=IP, direct-h2=IP, direct-h3=IP, cdn-h2[=IP], or cdn-h3[=IP]
   DIRECT_IP               IPv4 or unbracketed IPv6 for the standalone direct H2 path
@@ -862,8 +1071,8 @@ EOF
     if [[ "$reverse_mode" == "true" ]]; then
         [[ -n "$json_profile" ]] || kokoro_die "--reverse requires --json"
         case "$json_profile" in
-            reality|tls|xhttp-split) ;;
-            *) kokoro_die "--reverse supports reality, tls, or xhttp-split JSON profiles" ;;
+            reality|tls|xhttp-split|xdrive) ;;
+            *) kokoro_die "--reverse supports reality, tls, xhttp-split, or xdrive JSON profiles" ;;
         esac
         kokoro_ensure_state
         rev_uuid="$(kokoro_sec '.inbound.reverse_uuid')"
@@ -905,6 +1114,10 @@ EOF
         hysteria)
             profile_json="$(kokoro_link_hysteria_json "$hy_up" "$hy_down")" ||
                 kokoro_die "hysteria profile is unavailable"
+            ;;
+        xdrive)
+            profile_json="$(kokoro_link_xdrive_json)" ||
+                kokoro_die "xdrive profile is unavailable"
             ;;
     esac
 
