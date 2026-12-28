@@ -117,6 +117,11 @@ kokoro_health() {
         mode="$(kokoro_cfg '.inbound.mode')"
         echo "vless enc: $(kokoro_cfg '.inbound.vless_encryption.enabled // false')"
         echo "hysteria:  $(kokoro_cfg '.inbound.hysteria.enabled // false')"
+        if [[ "$(kokoro_cfg '.inbound.reverse.enabled // false')" == "true" ]]; then
+            echo "reverse:   enabled (port $(kokoro_cfg '.inbound.reverse.port')/tcp+udp)"
+        else
+            echo "reverse:   false"
+        fi
         if kokoro_raw_tls_enabled; then
             echo "fallback: $(systemctl is-active kokoro-fallback.service 2>/dev/null || echo unknown)"
             echo "raw TLS:  TLS + Vision; VLESS payload encryption off (fallback requirement)"

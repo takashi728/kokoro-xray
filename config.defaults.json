@@ -30,6 +30,10 @@
       "bbr_profile": "aggressive",
       "up_mbps": 0,
       "down_mbps": 0
+    },
+    "reverse": {
+      "enabled": false,
+      "port": 51413
     }
   },
   "caddy": {

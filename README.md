@@ -8,6 +8,7 @@ Lightweight shell manager for Xray edge/exit deployments on Debian and Ubuntu. S
 
 - **Edge single-node**: VLESS `raw` (Vision) or `xhttp`, over `reality`, `tls`, or `both`
 - **XHTTP split & round-robin**: Separate upload/download legs and multi-path client balancing ([docs/xhttp-split.md](docs/xhttp-split.md), [docs/xhttp-round-robin.md](docs/xhttp-round-robin.md))
+- **VLESS Reverse**: Inbound TCP+UDP port forwarding behind CGNAT/multi-NAT for qBittorrent and P2P ([docs/vless-reverse.md](docs/vless-reverse.md))
 - **Hysteria2**: Optional parallel UDP inbound with port hopping and Salamander obfuscation
 - **Edge + exit**: WireGuard tunnel between edge and exit, with optional Tor routing on the exit
 - **Custom outbound proxy**: Optional authenticated SOCKS5 or HTTP CONNECT routing by domain, `geosite:`, `geoip:`, or preset
@@ -165,6 +166,7 @@ Toggling encryption invalidates old client profiles; re-export links/JSON afterw
 | TLS Xray JSON | `kokoro-xray link --json tls` |
 | Hysteria2 Xray JSON (full hop range) | `kokoro-xray link --json hysteria` |
 | XHTTP split Xray JSON | `kokoro-xray link --json xhttp-split <UP> [DOWN]` |
+| VLESS Reverse (inbound TCP+UDP port forward) | Add `--reverse` (or `--reverse-port PORT`) to `reality`, `tls`, or `xhttp-split` JSON |
 | Multi-path balancer JSON (HY2 + direct + split) | `kokoro-xray link --json round-robin <DIRECT_IP> <UP> <DOWN>` |
 | Any JSON profile with Linux TUN mode | Add `--tun` (or `--tun-no-dns` without `systemd-resolved`) |
 
@@ -218,6 +220,7 @@ Use `KOKORO_PUBLIC_ADDRESS` to override public IPv4 detection.
 | `link [--json tls\|reality\|hysteria\|xhttp-split\|round-robin] [--up SPEED] [--down SPEED] [--tun]` | Print share links or Xray JSON profile |
 | `hysteria speed [--up SPEED] [--down SPEED] \| reset` | Set or reset Hysteria2 Brutal speed caps |
 | `xhttp-split on\|off\|domain NAME` | Toggle XHTTP split mode or set split domain |
+| `reverse on [PORT]\|off\|port PORT\|rotate\|status` | Manage VLESS Reverse inbound TCP+UDP port forwarding |
 | `outbound-proxy` | Add, edit, or remove custom outbound proxy |
 | `status` | Show service, config, and kernel CVE status |
 | `validate` | Validate rendered configs |

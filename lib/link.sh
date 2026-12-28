@@ -696,8 +696,60 @@ kokoro_link_apply_tun() {
     '
 }
 
+kokoro_link_apply_reverse() {
+    local local_port="${1:-}" reverse_uuid="${2:-}"
+    [[ "$local_port" =~ ^[1-9][0-9]{0,4}$ ]] && (( 10#$local_port >= 1 && 10#$local_port <= 65535 )) ||
+        kokoro_die "invalid reverse local port: $local_port"
+    [[ -n "$reverse_uuid" && "$reverse_uuid" != "null" ]] ||
+        kokoro_die "missing inbound.reverse_uuid"
+    jq --argjson port "$((10#$local_port))" --arg rev_uuid "$reverse_uuid" '
+        if .outbounds[0].protocol != "vless" then
+            error("VLESS reverse requires a VLESS outbound")
+        else
+            .
+        end
+        | (.outbounds[0]
+            | .tag = "kokoro-reverse-bridge"
+            | .settings.id = $rev_uuid
+            | .settings.flow = (
+                if ((.settings.flow // "") | startswith("xtls-rprx-vision")) then
+                    "xtls-rprx-vision"
+                else
+                    ""
+                end
+              )
+            | .settings.reverse = { tag: "REVERSE_IN" }
+          ) as $bridge
+        | .outbounds += [
+            $bridge,
+            {
+              tag: "REVERSE_LOCAL",
+              protocol: "freedom",
+              settings: {
+                redirect: "127.0.0.1:\($port)",
+                firewall: [
+                  {
+                    action: "allow",
+                    ip: ["127.0.0.1"],
+                    port: $port
+                  }
+                ]
+              }
+            }
+          ]
+        | .routing.rules = [
+            {
+              type: "field",
+              inboundTag: ["REVERSE_IN"],
+              outboundTag: "REVERSE_LOCAL"
+            }
+          ] + (.routing.rules // [])
+    '
+}
+
 kokoro_link_show() {
     local show_qr=false json_profile="" tun_mode=false tun_auto_dns=true profile_json=""
+    local reverse_mode=false reverse_local_port="" rev_uuid="" main_uuid=""
     local hy_up="" hy_down=""
     local -a json_args=()
     local reality_url tls_url hysteria_url
@@ -707,6 +759,14 @@ kokoro_link_show() {
             --qr) show_qr=true; shift ;;
             --tun) tun_mode=true; tun_auto_dns=true; shift ;;
             --tun-no-dns) tun_mode=true; tun_auto_dns=false; shift ;;
+            --reverse) reverse_mode=true; shift ;;
+            --reverse-port)
+                [[ "${2:-}" =~ ^[1-9][0-9]{0,4}$ ]] && (( 10#${2} >= 1 && 10#${2} <= 65535 )) ||
+                    kokoro_die "invalid --reverse-port: ${2:-}"
+                reverse_mode=true
+                reverse_local_port="$((10#$2))"
+                shift 2
+                ;;
             --up)
                 [[ $# -ge 2 ]] || kokoro_die "missing value for --up"
                 hy_up="$(kokoro_hysteria_parse_mbps "$2")" ||
@@ -728,6 +788,14 @@ kokoro_link_show() {
                             case "$1" in
                                 --tun) tun_mode=true; tun_auto_dns=true; shift ;;
                                 --tun-no-dns) tun_mode=true; tun_auto_dns=false; shift ;;
+                                --reverse) reverse_mode=true; shift ;;
+                                --reverse-port)
+                                    [[ "${2:-}" =~ ^[1-9][0-9]{0,4}$ ]] && (( 10#${2} >= 1 && 10#${2} <= 65535 )) ||
+                                        kokoro_die "invalid --reverse-port: ${2:-}"
+                                    reverse_mode=true
+                                    reverse_local_port="$((10#$2))"
+                                    shift 2
+                                    ;;
                                 --up)
                                     [[ $# -ge 2 ]] || kokoro_die "missing value for --up"
                                     hy_up="$(kokoro_hysteria_parse_mbps "$2")" ||
@@ -764,8 +832,8 @@ kokoro-xray link — proxy share URLs
 Usage:
   kokoro-xray link [--up SPEED] [--down SPEED]
   kokoro-xray link --qr [--up SPEED] [--down SPEED]
-  kokoro-xray link --json [tls|reality|hysteria] [--up SPEED] [--down SPEED] [--tun|--tun-no-dns]
-  kokoro-xray link --json xhttp-split UP [DOWN] [--up SPEED] [--tun|--tun-no-dns]
+  kokoro-xray link --json [tls|reality|hysteria] [--up SPEED] [--down SPEED] [--tun|--tun-no-dns] [--reverse] [--reverse-port PORT]
+  kokoro-xray link --json xhttp-split UP [DOWN] [--up SPEED] [--tun|--tun-no-dns] [--reverse] [--reverse-port PORT]
   kokoro-xray link --json round-robin [--strategy leastPing|roundRobin] [--up SPEED] [--down SPEED] DIRECT_IP UP DOWN [--tun|--tun-no-dns]
 
 Options:
@@ -776,6 +844,8 @@ Options:
   --down SPEED            Override Hysteria2 client download speed (Mbps, or 100m/1gbps/0)
   --tun                   Add native Linux TUN inbound + DNS rules to JSON export
   --tun-no-dns            Same as --tun with autoSystemDnsToGateway=false
+  --reverse               Add VLESS Reverse bridge + loopback redirect (reality, tls, xhttp-split)
+  --reverse-port PORT     Local TCP+UDP port for --reverse (defaults to server reverse port)
   UP / DOWN               reality=IP, direct-h2=IP, direct-h3=IP, cdn-h2[=IP], or cdn-h3[=IP]
   DIRECT_IP               IPv4 or unbracketed IPv6 for the standalone direct H2 path
 EOF
@@ -787,6 +857,27 @@ EOF
 
     if [[ "$tun_mode" == "true" && -z "$json_profile" ]]; then
         kokoro_die "--tun requires --json"
+    fi
+
+    if [[ "$reverse_mode" == "true" ]]; then
+        [[ -n "$json_profile" ]] || kokoro_die "--reverse requires --json"
+        case "$json_profile" in
+            reality|tls|xhttp-split) ;;
+            *) kokoro_die "--reverse supports reality, tls, or xhttp-split JSON profiles" ;;
+        esac
+        kokoro_ensure_state
+        rev_uuid="$(kokoro_sec '.inbound.reverse_uuid')"
+        main_uuid="$(kokoro_sec '.inbound.uuid')"
+        if [[ "$(kokoro_cfg '.inbound.reverse.enabled // false')" != "true" || -z "$rev_uuid" || "$rev_uuid" == "null" ]]; then
+            kokoro_die "VLESS reverse is disabled; run: sudo kokoro-xray reverse on && sudo kokoro-xray apply"
+        fi
+        [[ "$rev_uuid" != "$main_uuid" ]] ||
+            kokoro_die "inbound.reverse_uuid must differ from inbound.uuid"
+        if [[ -z "$reverse_local_port" ]]; then
+            reverse_local_port="$(kokoro_cfg '.inbound.reverse.port')"
+        fi
+        [[ "$reverse_local_port" =~ ^[1-9][0-9]{0,4}$ ]] && (( 10#$reverse_local_port >= 1 && 10#$reverse_local_port <= 65535 )) ||
+            kokoro_die "invalid reverse local port: $reverse_local_port"
     fi
 
     case "$json_profile" in
@@ -819,10 +910,12 @@ EOF
 
     if [[ -n "$json_profile" ]]; then
         if [[ "$tun_mode" == "true" ]]; then
-            printf '%s\n' "$profile_json" | kokoro_link_apply_tun "$tun_auto_dns"
-        else
-            printf '%s\n' "$profile_json"
+            profile_json="$(printf '%s\n' "$profile_json" | kokoro_link_apply_tun "$tun_auto_dns")" || return $?
         fi
+        if [[ "$reverse_mode" == "true" ]]; then
+            profile_json="$(printf '%s\n' "$profile_json" | kokoro_link_apply_reverse "$reverse_local_port" "$rev_uuid")" || return $?
+        fi
+        printf '%s\n' "$profile_json"
         return 0
     fi
 

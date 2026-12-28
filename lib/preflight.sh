@@ -4,6 +4,7 @@
 source "$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/common.sh"
 source "${KOKORO_ROOT}/lib/firewall.sh"
 source "${KOKORO_ROOT}/lib/fallback.sh"
+source "${KOKORO_ROOT}/lib/reverse.sh"
 
 kokoro_preflight() {
     local role mode
@@ -29,7 +30,7 @@ kokoro_preflight() {
 kokoro_preflight_paths() { kokoro_validate_service_paths; }
 
 kokoro_preflight_edge() {
-    local mode="$1" cdn="" decryption encryption transport hy_enabled hy_domain split_domain
+    local mode="$1" cdn="" decryption encryption transport hy_enabled hy_domain split_domain rev_port rev_uuid main_uuid
     transport="$(kokoro_cfg '.inbound.transport // "xhttp"')"
     case "$transport" in
         raw|xhttp) ;;
@@ -88,6 +89,20 @@ kokoro_preflight_edge() {
         kokoro_preflight_hysteria "$cdn"
         if [[ "$mode" == "reality" && "$(kokoro_cfg '.caddy.use_l4')" != "true" ]]; then
             kokoro_die "Hysteria2 in reality mode needs caddy.use_l4=true for the TCP pivot"
+        fi
+    fi
+
+    if [[ "$(kokoro_cfg '.inbound.reverse.enabled // false')" == "true" ]]; then
+        rev_port="$(kokoro_cfg '.inbound.reverse.port // 0')"
+        kokoro_reverse_port_check "$rev_port"
+        rev_uuid="$(kokoro_sec '.inbound.reverse_uuid')"
+        main_uuid="$(kokoro_sec '.inbound.uuid')"
+        [[ "$rev_uuid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]] ||
+            kokoro_die "missing or invalid inbound.reverse_uuid in secrets.json (run: kokoro-xray reverse on)"
+        [[ "$rev_uuid" != "$main_uuid" ]] ||
+            kokoro_die "inbound.reverse_uuid must differ from inbound.uuid"
+        if [[ "$(kokoro_cfg '.multinode.enabled // false')" == "true" ]]; then
+            kokoro_warn "VLESS reverse listens on the edge IP while multinode outbound traffic exits from the exit node IP"
         fi
     fi
 

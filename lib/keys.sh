@@ -72,6 +72,22 @@ kokoro_ensure_vless_encryption_keys() {
     fi
 }
 
+kokoro_ensure_reverse_uuid() {
+    local main_uuid rev_uuid i
+    main_uuid="$(kokoro_sec '.inbound.uuid')"
+    rev_uuid="$(kokoro_sec '.inbound.reverse_uuid')"
+    if [[ -z "$rev_uuid" || "$rev_uuid" == "null" || "$rev_uuid" == "$main_uuid" ]]; then
+        rev_uuid=""
+        for (( i = 0; i < 5; i++ )); do
+            rev_uuid="$(kokoro_gen_uuid)"
+            [[ -n "$rev_uuid" && "$rev_uuid" != "$main_uuid" ]] && break
+            rev_uuid=""
+        done
+        [[ -n "$rev_uuid" ]] || kokoro_die "failed to generate distinct reverse_uuid"
+        kokoro_sec_set_str '.inbound.reverse_uuid' "$rev_uuid"
+    fi
+}
+
 kokoro_ensure_hysteria_secrets() {
     local auth obfs
     [[ "$(kokoro_cfg '.role')" == "edge" ]] || return 0
@@ -129,6 +145,9 @@ kokoro_gen_edge_secrets() {
     kokoro_sec_set '.inbound.reality.short_ids' "[\"${sid}\"]"
     kokoro_gen_reality_keys
     kokoro_ensure_vless_encryption_keys
+    if [[ "$(kokoro_cfg '.inbound.reverse.enabled // false')" == "true" ]]; then
+        kokoro_ensure_reverse_uuid
+    fi
     kokoro_ensure_hysteria_secrets
     kokoro_gen_edge_wg_keys
 }

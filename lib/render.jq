@@ -7,6 +7,30 @@ def mode: cfg.inbound.mode;
 def transport: cfg.inbound.transport // "xhttp";
 def raw: transport == "raw";
 def flow: if raw then "xtls-rprx-vision" else "" end;
+def reverse_enabled: cfg.inbound.reverse.enabled == true;
+def reverse_port: cfg.inbound.reverse.port;
+def vless_clients:
+  [{ id: sec.inbound.uuid, flow: flow }]
+  + (if reverse_enabled then [{
+       id: sec.inbound.reverse_uuid,
+       flow: flow,
+       reverse: { tag: "REVERSE_OUT" }
+     }] else [] end);
+def reverse_public_inbound: {
+  tag: "REVERSE_PUBLIC_IN",
+  listen: "0.0.0.0",
+  port: reverse_port,
+  protocol: "dokodemo-door",
+  settings: {
+    address: "127.0.0.1",
+    port: reverse_port,
+    network: "tcp,udp"
+  }
+};
+def reverse_routing_rules:
+  if reverse_enabled then
+    [{ type: "field", inboundTag: ["REVERSE_PUBLIC_IN"], outboundTag: "REVERSE_OUT" }]
+  else [] end;
 def role: cfg.role;
 def hysteria_enabled: cfg.inbound.hysteria.enabled;
 def outbound_proxy: sec.outbound_proxy;
@@ -65,7 +89,7 @@ def reality_inbound: {
   port: reality_port,
   protocol: "vless",
   settings: {
-    clients: [{ id: sec.inbound.uuid, flow: flow }],
+    clients: vless_clients,
     decryption: vless_decryption
   },
   streamSettings: ({
@@ -102,7 +126,7 @@ def tls_inbound: {
   port: tls_port,
   protocol: "vless",
   settings: ({
-    clients: [{ id: sec.inbound.uuid, flow: flow }],
+    clients: vless_clients,
     decryption: (if raw then "none" else vless_decryption end)
   } + (if raw then {fallbacks: [{dest: "127.0.0.1:8080", xver: 0}]} else {} end)),
   streamSettings: (if raw then ({
@@ -280,14 +304,14 @@ else [] end;
 
 def edge_single_routing: {
   domainStrategy: proxy_domain_strategy,
-  rules: (custom_proxy_rules + google_direct_rules + single_node_block_rules + [
+  rules: (reverse_routing_rules + custom_proxy_rules + google_direct_rules + single_node_block_rules + [
     { type: "field", network: "tcp,udp", outboundTag: "DIRECT" }
   ])
 };
 
 def edge_multinode_routing: {
   domainStrategy: proxy_domain_strategy,
-  rules: (custom_proxy_rules + [
+  rules: (reverse_routing_rules + custom_proxy_rules + [
     { type: "field", network: "tcp,udp", outboundTag: "WG_TO_EXIT" }
   ])
 };
@@ -298,7 +322,8 @@ def edge_inbounds:
   (if xhttp_split then [reality_xhttp_bridge]
    elif mode == "reality" or mode == "both" then [reality_inbound] else [] end)
   + (if mode == "tls" or mode == "both" then [tls_inbound] else [] end)
-  + (if hysteria_enabled then [hysteria_inbound] else [] end);
+  + (if hysteria_enabled then [hysteria_inbound] else [] end)
+  + (if reverse_enabled then [reverse_public_inbound] else [] end);
 
 def edge_config: log_block + {
   inbounds: edge_inbounds,

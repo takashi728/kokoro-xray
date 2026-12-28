@@ -108,6 +108,9 @@ kokoro_firewall_warn_only() {
             if [[ "$(kokoro_cfg '.inbound.hysteria.enabled // false')" == "true" ]]; then
                 kokoro_warn "firewall disabled — also allow UDP: $(kokoro_cfg '.inbound.hysteria.ports')"
             fi
+            if [[ "$(kokoro_cfg '.inbound.reverse.enabled // false')" == "true" ]]; then
+                kokoro_warn "firewall disabled — also allow TCP+UDP: $(kokoro_cfg '.inbound.reverse.port')"
+            fi
             ;;
         exit)
             kokoro_warn "firewall disabled — ensure: ${port}/udp"
@@ -124,7 +127,7 @@ kokoro_firewall_print_rule() {
 }
 
 kokoro_firewall_service_rules() {
-    local emit="${1:-kokoro_firewall_ufw_allow}" role mode wg_port hysteria ports item spec
+    local emit="${1:-kokoro_firewall_ufw_allow}" role mode wg_port hysteria ports item spec rev_port
     role="$(kokoro_cfg '.role')" || return 1
     if [[ "$role" == exit || "$(kokoro_cfg '.multinode.enabled // false')" == true ]]; then
         wg_port="$(kokoro_cfg '.multinode.exit_port')" || return 1
@@ -145,6 +148,11 @@ kokoro_firewall_service_rules() {
                     spec="$(kokoro_firewall_parse_allow "${item}/udp")" || return 1
                     "$emit" "$spec" 'kokoro-hysteria2' || return 1
                 done <<<"${ports//,/$'\n'}"
+            fi
+            if [[ "$(kokoro_cfg '.inbound.reverse.enabled // false')" == "true" ]]; then
+                rev_port="$(kokoro_cfg '.inbound.reverse.port')" || return 1
+                kokoro_firewall_valid_port "$rev_port" || kokoro_die "invalid inbound.reverse.port: $rev_port"
+                "$emit" "$rev_port" 'kokoro-reverse' || return 1
             fi
             ;;
         exit)

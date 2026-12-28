@@ -103,6 +103,10 @@ kokoro_dispatch() {
         hysteria)
             kokoro_hysteria_speed_cli "$@"
             ;;
+        reverse)
+            source "${KOKORO_ROOT}/lib/reverse.sh"
+            kokoro_reverse_cli "$@"
+            ;;
         reality)
             case "${1:-}" in
                 scan) shift; exec bash "${KOKORO_ROOT}/roles/reality-scan.sh" "$@" ;;
